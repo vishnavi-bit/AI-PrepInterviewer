@@ -36,7 +36,7 @@ export function InterviewComplete() {
       <PageHeader title={copy.title} subtitle={copy.body} />
       <Surface maxW="680px">
         <Stack spacing={6}>
-          <HStack spacing={4}>{copy.icon}<Stack spacing={0}><Text fontWeight="semibold">{session.role}</Text><Text fontSize="sm" color="var(--pp-muted)">{session.interviewType} · {session.difficulty} · {session.progress.answered} of {session.progress.mainTotal} questions answered</Text></Stack></HStack>
+          <HStack spacing={4}>{copy.icon}<Stack spacing={0}><Text fontWeight="semibold">{session.role}</Text><Text fontSize="sm" color="var(--pp-muted)">{session.interviewType}{session.codingLanguage ? ` · ${session.codingLanguage}` : ''} · {session.difficulty} · {session.progress.answered} of {session.progress.mainTotal} questions answered</Text></Stack></HStack>
           <HStack spacing={3} wrap="wrap">
             <PrimaryButton as={RouterLink} to={`/interview/report/${session.id}`}>View my report</PrimaryButton>
             <GhostButton as={RouterLink} to="/interview">Start another interview</GhostButton>
@@ -63,7 +63,7 @@ export function ReportPage() {
 
   return (
     <>
-      <PageHeader title="Interview report" subtitle={`${report.session.role} · ${report.session.interviewType} · ${report.session.difficulty}`} actions={<GhostButton as={RouterLink} to="/interview/history">All interviews</GhostButton>} />
+      <PageHeader title="Interview report" subtitle={`${report.session.role} · ${report.session.interviewType}${report.session.codingLanguage ? ` · ${report.session.codingLanguage}` : ''} · ${report.session.difficulty}`} actions={<GhostButton as={RouterLink} to="/interview/history">All interviews</GhostButton>} />
       <Stack spacing={6}>
         <Grid templateColumns={{ base: '1fr', md: '240px 1fr' }} gap={5}>
           <Surface display="flex" flexDir="column" alignItems="center" justifyContent="center" gap={3}>
@@ -82,6 +82,26 @@ export function ReportPage() {
             </Stack>
           </Surface>
         </Grid>
+
+        {report.codingResult && (
+          <Surface>
+            <Stack spacing={4}>
+              <Eyebrow>Code execution</Eyebrow>
+              <Text fontSize="sm" color="var(--pp-muted)">{report.codingResult.passed} of {report.codingResult.total} test cases passed. Correctness score: {report.codingResult.score}/100.</Text>
+              <Stack spacing={3}>
+                {report.codingResult.cases.map((test) => (
+                  <HStack key={test.caseNumber} justify="space-between" wrap="wrap" spacing={3}>
+                    <HStack>
+                      <Badge colorScheme={test.passed ? 'green' : 'red'}>{test.passed ? 'Passed' : 'Failed'}</Badge>
+                      <Text fontSize="sm" color="var(--pp-text)">Test case {test.caseNumber} · {test.status}</Text>
+                    </HStack>
+                    {test.feedback && <Text fontSize="sm" color="var(--pp-muted)">{test.feedback}</Text>}
+                  </HStack>
+                ))}
+              </Stack>
+            </Stack>
+          </Surface>
+        )}
 
         <SimpleGrid columns={{ base: 1, md: 3 }} spacing={5}>
           <Surface><Stack spacing={3}><Eyebrow>Strengths</Eyebrow>{report.strengths.length ? report.strengths.map((s) => <Text key={s} fontSize="sm" color="var(--pp-text)">{s}</Text>) : <Text fontSize="sm" color="var(--pp-faint)">No standout strengths in this interview.</Text>}</Stack></Surface>
@@ -143,7 +163,7 @@ export function HistoryPage() {
                   <Tr key={r.id} _hover={{ bg: 'gray.950' }}>
                     <Td borderColor="var(--pp-border)" whiteSpace="nowrap">{new Date(r.createdAt).toLocaleString()}</Td>
                     <Td borderColor="var(--pp-border)">{r.role}</Td>
-                    <Td borderColor="var(--pp-border)">{r.interviewType}</Td>
+                    <Td borderColor="var(--pp-border)">{r.interviewType}{r.codingLanguage ? ` · ${r.codingLanguage}` : ''}</Td>
                     <Td borderColor="var(--pp-border)">{label[r.status] ?? r.status}</Td>
                     <Td borderColor="var(--pp-border)" isNumeric>{r.score ?? '—'}</Td>
                     <Td borderColor="var(--pp-border)" textAlign="right">

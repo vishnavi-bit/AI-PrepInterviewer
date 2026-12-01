@@ -2,15 +2,23 @@
 // or by typing. The server owns the clock and the question order; the page only shows what the server sends.
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay, Box, Grid, HStack, Stack, Text, Textarea, useDisclosure } from '@chakra-ui/react';
+import { AlertDialog, AlertDialogBody, AlertDialogContent, AlertDialogFooter, AlertDialogHeader, AlertDialogOverlay, Badge, Box, Grid, HStack, Stack, Text, Textarea, useDisclosure } from '@chakra-ui/react';
 import { Microphone, MicrophoneSlash, SpeakerHigh, SpeakerSlash, ArrowClockwise, PaperPlaneRight, Stop } from '@phosphor-icons/react';
 import { api, ApiError } from '../api/client';
-import type { SessionView } from '../api/types';
+import type { CodingLanguage, SessionView } from '../api/types';
 import { InterviewerAvatar, type AvatarState } from '../components/InterviewerAvatar';
 import { ErrorAlert, GhostButton, LoadingBlock, PrimaryButton, Surface, Eyebrow } from '../components/ui';
 import { listen, recognitionSupported, speak, type Listener } from '../speech/speech';
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+
+function starterCode(language: CodingLanguage): string {
+  if (language === 'C') return '#include <stdio.h>\n\nint main(void) {\n    // Read input and print the required output.\n    return 0;\n}\n';
+  if (language === 'C++') return '#include <iostream>\nusing namespace std;\n\nint main() {\n    // Read input and print the required output.\n    return 0;\n}\n';
+  if (language === 'Java') return 'import java.util.*;\n\npublic class Main {\n    public static void main(String[] args) {\n        // Read input and print the required output.\n    }\n}\n';
+  if (language === 'Python') return 'import sys\n\ndef main():\n    data = sys.stdin.read().split()\n    # Read input and print the required output.\n\nif __name__ == "__main__":\n    main()\n';
+  return "const fs = require('fs');\nconst input = fs.readFileSync(0, 'utf8').trim();\n// Read input and print the required HTML/CSS output.\n";
+}
 
 export default function InterviewRoom() {
   const { sessionId = '' } = useParams();
@@ -24,6 +32,7 @@ export default function InterviewRoom() {
   const [speaking, setSpeaking] = useState(false);
   const [muted, setMuted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [codeDraft, setCodeDraft] = useState('');
   const [secondsLeft, setSecondsLeft] = useState(0);
   const listener = useRef<Listener | null>(null);
   const cancelSpeech = useRef<() => void>(() => undefined);
@@ -46,6 +55,11 @@ export default function InterviewRoom() {
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    if (!session?.codingLanguage) return;
+    setCodeDraft((current) => current.trim() ? current : session.codingSourceCode || starterCode(session.codingLanguage!));
+  }, [session?.codingLanguage, session?.codingSourceCode]);
 
   // Count down locally. The server is asked to finish the interview once, when the local clock reaches zero.
   const expiryChecked = useRef(false);
@@ -156,6 +170,27 @@ export default function InterviewRoom() {
     }
   };
 
+  const submitCode = async (finalize: boolean) => {
+    if (!session) return;
+    if (!codeDraft.trim()) {
+      setNotice('Write a solution before running tests.');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.post<{ session: SessionView }>(`/interview/sessions/${session.id}/coding-submissions`, { sourceCode: codeDraft, finalize });
+      setSession(res.session);
+      setSecondsLeft(res.session.remainingSeconds);
+      if (res.session.status !== 'in_progress') navigate(`/interview/complete/${res.session.id}`, { replace: true });
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'Your solution could not be evaluated. Try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   const endNow = async () => {
     endDialog.onClose();
     try {
@@ -185,9 +220,11 @@ export default function InterviewRoom() {
     <Stack spacing={6}>
       <HStack justify="space-between" wrap="wrap" spacing={4}>
         <Stack spacing={1}>
-          <Eyebrow>{session.role} · {session.interviewType} · {session.difficulty}</Eyebrow>
+          <Eyebrow>{session.role} · {session.interviewType}{session.codingLanguage ? ` · ${session.codingLanguage}` : ''} · {session.difficulty}</Eyebrow>
           <Text fontSize="sm" color="var(--pp-muted)" aria-live="polite">
-            Question {Math.min(answeredCount + 1, session.progress.mainTotal + (q?.kind === 'followup' ? 1 : 0))} of {session.progress.mainTotal} main questions
+            {session.interviewType === 'Coding Round'
+              ? 'Complete the problem and run your solution against test cases.'
+              : `Question ${Math.min(answeredCount + 1, session.progress.mainTotal + (q?.kind === 'followup' ? 1 : 0))} of ${session.progress.mainTotal} main questions`}
           </Text>
         </Stack>
         <HStack spacing={3}>
@@ -198,6 +235,102 @@ export default function InterviewRoom() {
         </HStack>
       </HStack>
 
+      {session.interviewType === 'Coding Round' ? (
+        <Stack spacing={5}>
+          {session.codingChallenge ? (
+            <Surface>
+              <Stack spacing={4}>
+                <Eyebrow>{session.codingChallenge.title}</Eyebrow>
+                <Text color="var(--pp-text)" whiteSpace="pre-wrap">{session.codingChallenge.problemStatement}</Text>
+                {session.codingLanguage?.startsWith('Web Development') && (
+                  <Text fontSize="xs" color="var(--pp-faint)">The sandbox runs JavaScript with Node.js. HTML and CSS are evaluated as generated output, not rendered in a browser.</Text>
+                )}
+                <Grid templateColumns={{ base: '1fr', md: '1fr 1fr' }} gap={4}>
+                  <Box>
+                    <Text fontSize="sm" fontWeight="semibold" mb={2}>Sample input</Text>
+                    <Box as="pre" p={3} borderRadius="lg" bg="var(--pp-fill)" whiteSpace="pre-wrap" fontFamily="mono" fontSize="sm">{session.codingChallenge.sampleInput}</Box>
+                  </Box>
+                  <Box>
+                    <Text fontSize="sm" fontWeight="semibold" mb={2}>Expected output</Text>
+                    <Box as="pre" p={3} borderRadius="lg" bg="var(--pp-fill)" whiteSpace="pre-wrap" fontFamily="mono" fontSize="sm">{session.codingChallenge.expectedOutput}</Box>
+                  </Box>
+                </Grid>
+                <Stack spacing={1}>
+                  <Text fontSize="sm" fontWeight="semibold">Constraints</Text>
+                  {session.codingChallenge.constraints.map((constraint) => (
+                    <Text key={constraint} fontSize="sm" color="var(--pp-muted)">• {constraint}</Text>
+                  ))}
+                </Stack>
+              </Stack>
+            </Surface>
+          ) : (
+            <ErrorAlert message="The coding challenge could not be loaded. End this interview and start a new one." />
+          )}
+
+          {error && <ErrorAlert message={error} />}
+          {notice && <Text role="status" fontSize="sm" color="yellow.200">{notice}</Text>}
+
+          <Surface>
+            <Stack spacing={4}>
+              <HStack justify="space-between" wrap="wrap" spacing={3}>
+                <Text fontWeight="medium" color="var(--pp-text)">Solution editor</Text>
+                <Text fontSize="xs" color="var(--pp-muted)">{session.codingLanguage}</Text>
+              </HStack>
+              <Textarea
+                aria-label="Code solution"
+                value={codeDraft}
+                onChange={(event) => setCodeDraft(event.target.value)}
+                placeholder="Write your solution here..."
+                rows={18}
+                maxLength={30_000}
+                isDisabled={submitting || session.status !== 'in_progress'}
+                fontFamily="mono"
+                fontSize="sm"
+                lineHeight="1.6"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoComplete="off"
+                bg="var(--pp-input)"
+                borderColor="var(--pp-border)"
+                _hover={{ borderColor: 'gray.700' }}
+                _focusVisible={{ borderColor: 'brand.400' }}
+              />
+              <HStack justify="space-between" wrap="wrap" spacing={3}>
+                <Text fontSize="xs" color="var(--pp-faint)">{codeDraft.length} / 30000 characters</Text>
+                <HStack spacing={3}>
+                  <GhostButton onClick={() => submitCode(false)} isLoading={submitting} loadingText="Running" isDisabled={!codeDraft.trim() || session.status !== 'in_progress'}>Run tests</GhostButton>
+                  <PrimaryButton onClick={() => submitCode(true)} isLoading={submitting} loadingText="Submitting" isDisabled={!codeDraft.trim() || session.status !== 'in_progress'}>Submit solution</PrimaryButton>
+                </HStack>
+              </HStack>
+            </Stack>
+          </Surface>
+
+          {session.codingResult && (
+            <Surface aria-live="polite">
+              <Stack spacing={4}>
+                <HStack justify="space-between" wrap="wrap">
+                  <Eyebrow>Test results</Eyebrow>
+                  <Badge borderRadius="full" px={3} bg="var(--pp-fill)" color="var(--pp-text)" border="1px solid" borderColor="var(--pp-border)">
+                    {session.codingResult.passed}/{session.codingResult.total} passed · {session.codingResult.score}/100
+                  </Badge>
+                </HStack>
+                {session.codingResult.cases.map((test) => (
+                  <Box key={test.caseNumber} pb={3} borderBottom="1px solid" borderColor="var(--pp-border)">
+                    <HStack justify="space-between" wrap="wrap" spacing={3}>
+                      <HStack>
+                        <Badge colorScheme={test.passed ? 'green' : 'red'}>{test.passed ? 'Passed' : 'Failed'}</Badge>
+                        <Text fontSize="sm" color="var(--pp-text)">Test case {test.caseNumber} · {test.status}</Text>
+                      </HStack>
+                      <Text fontSize="xs" color="var(--pp-faint)">{test.timeSeconds ? `${test.timeSeconds}s` : ''}</Text>
+                    </HStack>
+                    {test.feedback && <Text fontSize="sm" color="var(--pp-muted)" mt={2} whiteSpace="pre-wrap">{test.feedback}</Text>}
+                  </Box>
+                ))}
+              </Stack>
+            </Surface>
+          )}
+        </Stack>
+      ) : (
       <Grid templateColumns={{ base: '1fr', lg: '320px 1fr' }} gap={6} alignItems="start">
         <Surface>
           <Stack spacing={5} align="center">
@@ -283,6 +416,7 @@ export default function InterviewRoom() {
           )}
         </Stack>
       </Grid>
+      )}
 
       <AlertDialog isOpen={endDialog.isOpen} leastDestructiveRef={cancelRef} onClose={endDialog.onClose}>
         <AlertDialogOverlay>

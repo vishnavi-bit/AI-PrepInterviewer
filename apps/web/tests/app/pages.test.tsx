@@ -59,6 +59,116 @@ describe('public pages', () => {
     expect(fetchMock.mock.calls.some(([u, i]) => String(u).includes('/auth/login') && i?.method === 'POST')).toBe(false);
   });
 
+  it('shows the welcome-back popup only after a successful login', async () => {
+    mockApi((path, method) => {
+      if (path === '/auth/login' && method === 'POST') return { status: 200, body: USER };
+      return { status: 401, body: { error: 'Invalid email or password.' } };
+    });
+    renderAt('/login');
+    await screen.findByRole('heading', { name: 'Welcome back' });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByText('Thank you for logging in! Welcome back.')).toBeTruthy();
+  });
+
+  it('does not show the welcome-back popup when login fails', async () => {
+    mockApi(() => ({ status: 401, body: { error: 'Invalid email or password.' } }));
+    renderAt('/login');
+    await screen.findByRole('heading', { name: 'Welcome back' });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'wrong-password' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByText('Invalid email or password.')).toBeTruthy();
+    expect(screen.queryByText('Thank you for logging in! Welcome back.')).toBeNull();
+  });
+
+  it('shows a loading state then the accessible success popup after registration', async () => {
+    const fetchMock = mockApi((path, method) => {
+      if (path === '/auth/register' && method === 'POST') return { status: 201, body: USER };
+      return { status: 401, body: { error: 'Please sign in to continue.' } };
+    });
+    renderAt('/register');
+    await screen.findByRole('heading', { name: 'Create your account' });
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Asha Rao' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeTruthy();
+    expect(screen.getByText('Registration successful! We have sent a welcome email to asha@example.com.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Go to login' })).toBeTruthy();
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(fetchMock.mock.calls.some(([u, i]) => String(u).includes('/auth/register') && i?.method === 'POST')).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('does not show registration success when welcome email delivery fails', async () => {
+    mockApi((path, method) => {
+      if (path === '/auth/register' && method === 'POST') {
+        return { status: 503, body: { error: 'Your account was created, but we could not send the welcome email. Please try logging in or contact support.' } };
+      }
+      return { status: 401, body: { error: 'Please sign in to continue.' } };
+    });
+    renderAt('/register');
+    await screen.findByRole('heading', { name: 'Create your account' });
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Asha Rao' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    expect(await screen.findByText(/could not send the welcome email/)).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByText(/we have sent a welcome email/)).toBeNull();
+  });
+
+  it('keeps registration disabled while submitting and shows server errors', async () => {
+    let finishRequest!: (response: Response) => void;
+    const fetchMock = jest.fn((url: string) => {
+      const path = String(url).replace(/^\/api/, '');
+      if (path === '/auth/register') {
+        return new Promise<Response>((resolve) => { finishRequest = resolve; });
+      }
+      return Promise.resolve(fakeResponse(401, { error: 'Please sign in to continue.' }));
+    });
+    (globalThis as unknown as { fetch: unknown }).fetch = fetchMock;
+    renderAt('/register');
+    await screen.findByRole('heading', { name: 'Create your account' });
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Asha Rao' } });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
+    const loading = await screen.findByRole('button', { name: 'Creating your account...' });
+    expect((loading as HTMLButtonElement).disabled).toBe(true);
+    finishRequest(fakeResponse(409, { error: 'An account with this email already exists. Log in instead.' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/already exists/);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/auth/register'))).toBe(true);
+  });
+
+  it('shows success and invalid-link states on reset-password', async () => {
+    const fetchMock = mockApi((path, method) => {
+      if (path.startsWith('/auth/reset-password/check?')) return { status: 200, body: { valid: true } };
+      if (path === '/auth/reset-password' && method === 'POST') return { status: 200, body: { message: 'Your password has been reset. You can log in with your new password.' } };
+      return { status: 401, body: { error: 'Please sign in to continue.' } };
+    });
+    const page = renderAt('/reset-password?token=valid-test-token-123456789');
+    await screen.findByRole('heading', { name: 'Choose a new password' });
+    fireEvent.change(screen.getByLabelText('New password'), { target: { value: 'NewPassword123' } });
+    fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'NewPassword123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Set new password' }));
+    expect(await screen.findByRole('status')).toHaveTextContent(/password has been reset/);
+    expect(screen.getByRole('link', { name: 'Go to login' })).toBeTruthy();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/auth/reset-password'))).toBe(true);
+
+    page.unmount();
+    mockApi((path) => path.startsWith('/auth/reset-password/check?')
+      ? { status: 200, body: { valid: false } }
+      : { status: 401, body: { error: 'Please sign in to continue.' } });
+    renderAt('/reset-password?token=expired-test-token-123456');
+    expect(await screen.findByRole('heading', { name: 'This link is invalid or expired' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Request a new link' })).toBeTruthy();
+  });
+
   it('shows the branded not-found page for an unknown address', async () => {
     mockApi(() => ({ status: 401, body: { error: 'Please sign in to continue.' } }));
     renderAt('/no-such-page');
@@ -101,7 +211,7 @@ describe('private pages', () => {
   it('sets up an interview only after a role and confirmed resume exist', async () => {
     mockApi((path) => {
       if (path === '/auth/me') return { status: 200, body: USER };
-      if (path === '/interview/options') return { status: 200, body: { types: ['Technical', 'HR', 'Behavioral', 'Project-based'], difficulties: ['Easy', 'Medium', 'Hard'], durations: [10, 15, 20, 30], mainQuestions: 5 } };
+      if (path === '/interview/options') return { status: 200, body: { types: ['Technical', 'HR', 'Behavioral', 'Project-based', 'Coding Round'], difficulties: ['Easy', 'Medium', 'Hard'], durations: [10, 15, 20, 30], mainQuestions: 5, codingLanguages: ['C', 'C++', 'Java', 'Python', 'Web Development (HTML, CSS, JavaScript)'] } };
       if (path === '/roles') return { status: 200, body: { status: 'ready', selectedRole: 'Python Developer', roles: [{ title: 'Python Developer', reason: 'x' }] } };
       if (path === '/interview/sessions/current') return { status: 200, body: { session: null } };
       return { status: 404, body: { error: 'Not found.' } };
@@ -110,12 +220,17 @@ describe('private pages', () => {
     expect(await screen.findByRole('button', { name: 'Start interview' })).toBeTruthy();
     expect(screen.getByText('Python Developer')).toBeTruthy();
     expect(screen.getByRole('radiogroup', { name: 'Interview type' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: /Coding Round/ }));
+    expect(screen.getByRole('radiogroup', { name: 'Programming language' })).toBeTruthy();
+    expect(screen.getByRole('radio', { name: /Web Development \(HTML, CSS, JavaScript\)/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('radio', { name: 'C++' }));
+    expect(screen.getAllByText('C++')).toHaveLength(2);
   });
 
   it('asks for the resume first when there is no analysis yet', async () => {
     mockApi((path) => {
       if (path === '/auth/me') return { status: 200, body: USER };
-      if (path === '/interview/options') return { status: 200, body: { types: ['Technical'], difficulties: ['Easy'], durations: [10], mainQuestions: 5 } };
+      if (path === '/interview/options') return { status: 200, body: { types: ['Technical'], difficulties: ['Easy'], durations: [10], mainQuestions: 5, codingLanguages: ['C', 'C++', 'Java', 'Python', 'Web Development (HTML, CSS, JavaScript)'] } };
       if (path === '/roles') return { status: 200, body: { status: 'needs-analysis', roles: [], selectedRole: null } };
       if (path === '/interview/sessions/current') return { status: 200, body: { session: null } };
       return { status: 404, body: { error: 'Not found.' } };

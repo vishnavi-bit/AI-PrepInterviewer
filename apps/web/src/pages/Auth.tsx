@@ -1,7 +1,7 @@
 // Log in and create account. Validation happens on the page and again on the server, and errors are shown next to the form.
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link as RouterLink, useLocation, useNavigate } from 'react-router-dom';
-import { Box, Container, FormControl, FormErrorMessage, FormLabel, Heading, Input, Stack, Text, InputGroup, InputRightElement, Button, Modal, ModalOverlay, ModalContent, ModalBody, ModalFooter, Flex } from '@chakra-ui/react';
+import { Box, Container, FormControl, FormErrorMessage, FormLabel, Heading, Input, Stack, Text, InputGroup, InputRightElement, Button, Modal, ModalOverlay, ModalContent, ModalBody, ModalFooter, ModalCloseButton, Flex, useToast } from '@chakra-ui/react';
 import { CheckCircle } from '@phosphor-icons/react';
 import { api, ApiError } from '../api/client';
 import type { User } from '../api/types';
@@ -31,6 +31,7 @@ export function AuthShell({ title, subtitle, children }: { title: string; subtit
 
 export function LoginPage() {
   const { setUser } = useAuth();
+  const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
   const from = (location.state as { from?: string } | null)?.from ?? '/dashboard';
@@ -52,6 +53,13 @@ export function LoginPage() {
     try {
       const user = await api.post<User>('/auth/login', { email, password });
       setUser(user);
+      toast({
+        title: 'Thank you for logging in! Welcome back.',
+        status: 'success',
+        duration: 5000,
+        isClosable: true,
+        position: 'top',
+      });
       navigate(from, { replace: true });
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Log in failed. Please try again.');
@@ -100,13 +108,22 @@ export function RegisterPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
+  const [registered, setRegistered] = useState(false);
+  const [successEmail, setSuccessEmail] = useState('');
   // A ref blocks a second submit before React has re-rendered, so a double click cannot create two requests.
   const inFlight = useRef(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
   const errors = {
     name: name && name.trim().length < 2 ? 'Enter your full name.' : null,
     email: email && !EMAIL.test(email) ? 'Enter a valid email address.' : null,
     password: password && password.length < 8 ? 'Use at least 8 characters.' : null,
   };
+
+  useEffect(() => {
+    if (!registered) return;
+    const timer = window.setTimeout(() => navigate('/login', { replace: true }), 3000);
+    return () => window.clearTimeout(timer);
+  }, [registered, navigate]);
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -121,6 +138,8 @@ export function RegisterPage() {
     try {
       // The account is saved on the server before this returns. The success popup appears only after that.
       await api.post<User>('/auth/register', { name: name.trim(), email, password });
+      setSuccessEmail(email.trim());
+      setRegistered(true);
       setSuccess(true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'We could not create your account. Please try again.');
@@ -159,20 +178,21 @@ export function RegisterPage() {
         </Stack>
       </Box>
 
-      <Modal isOpen={success} onClose={() => undefined} closeOnOverlayClick={false} closeOnEsc={false} isCentered motionPreset="scale">
+      <Modal isOpen={success} onClose={() => setSuccess(false)} initialFocusRef={closeRef} closeOnOverlayClick={false} closeOnEsc isCentered motionPreset="scale">
         <ModalOverlay bg="rgba(3,5,14,0.7)" backdropFilter="blur(8px)" />
-        <ModalContent bg="var(--pp-glass)" backdropFilter="blur(22px)" border="1px solid" borderColor="var(--pp-border-strong)" borderRadius="2xl" boxShadow="0 0 60px rgba(139,92,246,0.45)" mx={5}>
+        <ModalContent role="dialog" aria-modal="true" aria-labelledby="registration-success-title" aria-describedby="registration-success-message" bg="var(--pp-glass)" backdropFilter="blur(22px)" border="1px solid" borderColor="var(--pp-border-strong)" borderRadius="2xl" boxShadow="0 0 60px rgba(139,92,246,0.45)" mx={5}>
+          <ModalCloseButton ref={closeRef} aria-label="Close registration success message" />
           <ModalBody pt={10} px={8} textAlign="center">
             <Stack spacing={4} align="center" className="pp-pop" sx={{ animation: 'pp-pop 600ms cubic-bezier(0.22,1,0.36,1) both' }}>
               <Box w="72px" h="72px" borderRadius="full" bgImage={GRADIENT} display="grid" placeItems="center" boxShadow="0 0 40px rgba(34,211,238,0.5)" sx={{ animation: 'pp-ring-in 700ms cubic-bezier(0.22,1,0.36,1) both' }}>
                 <CheckCircle size={40} weight="fill" color="white" aria-hidden />
               </Box>
-              <Heading as="h2" size="lg" fontWeight="bold"><GradientText>Registration Successful!</GradientText></Heading>
-              <Text color="var(--pp-muted)" fontSize="md" lineHeight="1.7">Thank you for registering with AI PrepInterviewer. Your account has been created successfully!</Text>
+              <Heading id="registration-success-title" as="h2" size="lg" fontWeight="bold"><GradientText>Registration successful!</GradientText></Heading>
+              <Text id="registration-success-message" role="status" aria-live="polite" color="var(--pp-muted)" fontSize="md" lineHeight="1.7">Registration successful! We have sent a welcome email to {successEmail}.</Text>
             </Stack>
           </ModalBody>
           <ModalFooter justifyContent="center" pb={8}>
-            <PrimaryButton size="lg" onClick={() => navigate('/login', { replace: true })}>Continue to Login</PrimaryButton>
+            <PrimaryButton size="lg" onClick={() => navigate('/login', { replace: true })}>Go to login</PrimaryButton>
           </ModalFooter>
         </ModalContent>
       </Modal>

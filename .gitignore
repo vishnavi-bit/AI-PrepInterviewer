@@ -30,3 +30,16 @@ archive/backend/uploads/
 apps/api/uploads/
 apps/api/data/
 apps/web/dist/
+
+
+# Firebase local cache
+.firebase/
+
+# Root build output
+/dist/
+
+# API generated build output
+apps/api/lib/
+
+# Unused Firebase starter folder
+/functions/

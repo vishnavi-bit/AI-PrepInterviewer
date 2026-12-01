@@ -4,6 +4,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
+import crypto from 'crypto';
 import type { Server } from 'http';
 
 jest.setTimeout(60000);
@@ -11,15 +12,27 @@ let server: Server;
 let base: string;
 let tmp: string;
 
-async function call(method: string, p: string, body?: unknown) {
-  const res = await fetch(base + p, { method, headers: body ? { 'content-type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
+async function call(method: string, p: string, body?: unknown, cookie?: string) {
+  const headers: Record<string, string> = body ? { 'content-type': 'application/json' } : {};
+  if (cookie) headers.cookie = cookie;
+  const res = await fetch(base + p, { method, headers, body: body ? JSON.stringify(body) : undefined });
   const text = await res.text();
   let json: any = undefined;
   try { json = text ? JSON.parse(text) : undefined; } catch { json = undefined; }
   return { status: res.status, json, cookie: res.headers.get('set-cookie')?.split(';')[0] };
 }
 
-// The reset link in the captured email, e.g. http://localhost:5173/reset-password?token=...
+async function waitForMail(to: string, subject?: string) {
+  const { sentMail } = await import('../../src/services/email');
+  for (let i = 0; i < 50; i++) {
+    const mail = sentMail().find((m) => m.to === to && (!subject || m.subject === subject));
+    if (mail) return mail;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  return undefined;
+}
+
+// The reset link in the captured email, e.g. https://prep.example.test/reset-password?token=...
 function tokenFrom(mail: { text: string }): string {
   const m = /reset-password\?token=([A-Za-z0-9_\-]+)/.exec(mail.text);
   if (!m) throw new Error('no reset link in the email');
@@ -32,7 +45,8 @@ beforeAll(async () => {
   process.env.UPLOADS_DIR = path.join(tmp, 'uploads');
   process.env.JWT_SECRET = 'test-secret-that-is-long-enough-123';
   process.env.MAIL_TRANSPORT = 'memory';
-  process.env.APP_BASE_URL = 'http://localhost:5173';
+  process.env.FRONTEND_URL = 'https://prep.example.test';
+  process.env.PASSWORD_RESET_TOKEN_TTL_MINUTES = '60';
   const { start } = await import('../../src/http/server');
   server = await start(0);
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -44,20 +58,67 @@ afterAll(async () => {
 });
 
 describe('registration', () => {
-  it('creates the account without logging in, and queues a welcome email', async () => {
+  it('creates the account without logging in, and sends the welcome email before success', async () => {
     const { resetSentMail, sentMail } = await import('../../src/services/email');
     resetSentMail();
     const r = await call('POST', '/api/auth/register', { name: 'Welcome Person', email: 'welcome@example.com', password: 'StrongPass123' });
     expect(r.status).toBe(201);
     expect(r.cookie).toBeUndefined();
     expect(r.json.email).toBe('welcome@example.com');
-    // The welcome email is sent in the background; wait briefly for it.
-    for (let i = 0; i < 50 && sentMail().length === 0; i++) await new Promise((res) => setTimeout(res, 20));
     const mail = sentMail().find((m) => m.to === 'welcome@example.com');
     expect(mail).toBeDefined();
-    expect(mail!.subject).toMatch(/Welcome to AI PrepInterviewer/);
-    expect(mail!.text).toMatch(/Thank you for registering with AI PrepInterviewer/);
-    expect(mail!.html).toMatch(/Welcome, Welcome Person/);
+    expect(mail!.subject).toBe('Welcome to AI PrepInterviewer!');
+    expect(mail!.text).toContain('Thank you for registering! Welcome to AI PrepInterviewer. Your account has been created successfully.');
+    expect(mail!.text).toContain('https://prep.example.test/login');
+    expect(mail!.html).toContain('href="https://prep.example.test/login"');
+    expect(mail!.html).toMatch(/Welcome to AI PrepInterviewer, Welcome Person!/);
+    expect(mail!.html).toMatch(/Log in to your account/);
+  });
+
+  it('reports welcome email delivery failure without claiming registration email was sent', async () => {
+    const email = await import('../../src/services/email');
+    const smtpError = Object.assign(new Error('simulated SMTP outage'), { code: 'EAUTH', command: 'AUTH', responseCode: 535 });
+    const send = jest.spyOn(email, 'sendMail').mockRejectedValueOnce(smtpError);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const r = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
+    expect(r.status).toBe(503);
+    expect(r.json.error).toMatch(/account was created, but we could not send the welcome email/);
+    expect(send).toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith('Welcome email delivery failed.', expect.objectContaining({
+      message: 'simulated SMTP outage',
+      code: 'EAUTH',
+      command: 'AUTH',
+      responseCode: 535,
+    }));
+    const retry = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
+    expect(retry.status).toBe(409);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect((await call('POST', '/api/auth/login', { email: 'mail-failure@example.com', password: 'StrongPass123' })).status).toBe(200);
+    send.mockRestore();
+    log.mockRestore();
+  });
+
+  it('does not report registration success when no email transport is configured', async () => {
+    const keys = ['MAIL_TRANSPORT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM'] as const;
+    const saved = new Map(keys.map((key) => [key, process.env[key]]));
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const key of keys) delete process.env[key];
+    try {
+      const r = await call('POST', '/api/auth/register', { name: 'No Mail Config', email: 'no-mail-config@example.com', password: 'StrongPass123' });
+      expect(r.status).toBe(503);
+      expect(r.json.error).toMatch(/could not send the welcome email/);
+      expect(info).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalled();
+    } finally {
+      info.mockRestore();
+      log.mockRestore();
+      for (const key of keys) {
+        const value = saved.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
   });
 
   it('rejects a duplicate email with a clear message', async () => {
@@ -78,45 +139,58 @@ describe('forgot password and reset', () => {
     await call('POST', '/api/auth/register', { name: 'Reset Person', email: 'reset@example.com', password: 'OldPassword1' });
   });
 
+  beforeEach(async () => {
+    const { resetForgotPasswordRateLimits } = await import('../../src/routes/auth');
+    resetForgotPasswordRateLimits();
+  });
+
   it('sends a reset link to a registered address', async () => {
     const { resetSentMail, sentMail } = await import('../../src/services/email');
     resetSentMail();
     const r = await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
     expect(r.status).toBe(200);
-    const mail = sentMail().find((m) => m.to === 'reset@example.com');
+    const mail = await waitForMail('reset@example.com');
     expect(mail).toBeDefined();
     expect(mail!.subject).toMatch(/Reset your AI PrepInterviewer password/);
-    expect(mail!.text).toMatch(/expires in 30 minutes/);
+    expect(mail!.text).toMatch(/expires in 60 minutes/);
     expect(mail!.html).toMatch(/Choose a new password/);
-    expect(tokenFrom(mail!).length).toBeGreaterThan(30);
+    const token = tokenFrom(mail!);
+    expect(token.length).toBeGreaterThan(30);
+    expect(Buffer.from(token, 'base64url')).toHaveLength(32);
+    const client = (await import('@libsql/client')).createClient({ url: process.env.DATABASE_URL! });
+    const stored = await client.execute({ sql: 'SELECT token_hash FROM password_reset_tokens', args: [] });
+    client.close();
+    expect(stored.rows).toHaveLength(1);
+    expect(stored.rows[0].token_hash).toBe(crypto.createHash('sha256').update(token).digest('hex'));
+    expect(stored.rows[0].token_hash).not.toBe(token);
   });
 
-  it('answers the same way for an unknown address, and sends nothing', async () => {
-    const { resetSentMail, sentMail } = await import('../../src/services/email');
-    resetSentMail();
-    const r = await call('POST', '/api/auth/forgot-password', { email: 'nobody-here@example.com' });
-    expect(r.status).toBe(200);
-    expect(r.json.message).toMatch(/If an account exists/);
-    expect(sentMail()).toHaveLength(0);
+  it('answers identically for registered and unknown email addresses', async () => {
+    const registered = await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
+    const unknown = await call('POST', '/api/auth/forgot-password', { email: 'nobody-here@example.com' });
+    expect(registered.status).toBe(200);
+    expect(unknown.status).toBe(registered.status);
+    expect(unknown.json).toEqual(registered.json);
+    expect(unknown.json.message).toMatch(/If an account uses this email/);
   });
 
-  it('limits how often a reset email can be requested for one account', async () => {
+  it('limits reset requests to five per IP and email in the rate window', async () => {
     const { resetSentMail, sentMail } = await import('../../src/services/email');
     resetSentMail();
-    const r = await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
-    expect(r.status).toBe(200);
-    expect(sentMail()).toHaveLength(0);
+    const responses: Awaited<ReturnType<typeof call>>[] = [];
+    for (let i = 0; i < 6; i++) {
+      responses.push(await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' }));
+    }
+    expect(responses.every((response) => response.status === 200 && response.json.message === responses[0].json.message)).toBe(true);
+    await waitForMail('reset@example.com');
+    expect(sentMail().filter((mail) => mail.to === 'reset@example.com')).toHaveLength(5);
   });
 
   it('checks a link before the form is shown', async () => {
-    const { createClient } = await import('@libsql/client');
-    const { resetSentMail, sentMail } = await import('../../src/services/email');
+    const { resetSentMail } = await import('../../src/services/email');
     resetSentMail();
-    const client = createClient({ url: process.env.DATABASE_URL! });
-    await client.execute("UPDATE password_reset_tokens SET created_at = '2000-01-01T00:00:00.000Z'");
-    client.close();
     await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
-    const token = tokenFrom(sentMail().find((m) => m.to === 'reset@example.com')!);
+    const token = tokenFrom((await waitForMail('reset@example.com'))!);
     const ok = await fetch(`${base}/api/auth/reset-password/check?token=${encodeURIComponent(token)}`).then((r) => r.json());
     expect(ok.valid).toBe(true);
     const bad = await fetch(`${base}/api/auth/reset-password/check?token=not-a-real-token-value-here`).then((r) => r.json());
@@ -126,17 +200,14 @@ describe('forgot password and reset', () => {
   it('resets the password once, sends a confirmation, and refuses the same link again', async () => {
     const { resetSentMail, sentMail } = await import('../../src/services/email');
     resetSentMail();
-    // Request a fresh link: the cooldown is passed by moving the earlier token's creation time back.
-    const { createClient } = await import('@libsql/client');
-    const client = createClient({ url: process.env.DATABASE_URL! });
-    await client.execute("UPDATE password_reset_tokens SET created_at = '2000-01-01T00:00:00.000Z'");
-    client.close();
+    const session = await call('POST', '/api/auth/login', { email: 'reset@example.com', password: 'OldPassword1' });
+    expect(session.cookie).toMatch(/^pp_session=/);
     await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
-    const token = tokenFrom(sentMail().find((m) => m.to === 'reset@example.com')!);
+    const token = tokenFrom((await waitForMail('reset@example.com'))!);
 
     const done = await call('POST', '/api/auth/reset-password', { token, password: 'NewPassword2' });
     expect(done.status).toBe(200);
-    const confirm = sentMail().find((m) => m.subject === 'Your AI PrepInterviewer password was changed');
+    const confirm = await waitForMail('reset@example.com', 'Your AI PrepInterviewer password was changed');
     expect(confirm).toBeDefined();
     expect(confirm!.to).toBe('reset@example.com');
 
@@ -146,17 +217,15 @@ describe('forgot password and reset', () => {
 
     expect((await call('POST', '/api/auth/login', { email: 'reset@example.com', password: 'OldPassword1' })).status).toBe(401);
     expect((await call('POST', '/api/auth/login', { email: 'reset@example.com', password: 'NewPassword2' })).status).toBe(200);
+    expect((await call('GET', '/api/auth/me', undefined, session.cookie)).status).toBe(401);
   });
 
   it('refuses an expired link', async () => {
-    const { createClient } = await import('@libsql/client');
-    const { resetSentMail, sentMail } = await import('../../src/services/email');
+    const { resetSentMail } = await import('../../src/services/email');
     resetSentMail();
-    const client = createClient({ url: process.env.DATABASE_URL! });
-    await client.execute("UPDATE password_reset_tokens SET created_at = '2000-01-01T00:00:00.000Z'");
-    client.close();
     await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
-    const token = tokenFrom(sentMail().find((m) => m.to === 'reset@example.com')!);
+    const token = tokenFrom((await waitForMail('reset@example.com'))!);
+    const { createClient } = await import('@libsql/client');
     const client2 = createClient({ url: process.env.DATABASE_URL! });
     await client2.execute({ sql: 'UPDATE password_reset_tokens SET expires_at = ? WHERE used_at IS NULL', args: ['2000-01-01T00:00:00.000Z'] });
     client2.close();
@@ -168,19 +237,38 @@ describe('forgot password and reset', () => {
     const r = await call('POST', '/api/auth/reset-password', { token: 'x'.repeat(40), password: 'short' });
     expect(r.status).toBe(400);
   });
+
+  it('rejects an invalid reset token', async () => {
+    const r = await call('POST', '/api/auth/reset-password', { token: 'x'.repeat(40), password: 'NewPassword2' });
+    expect(r.status).toBe(400);
+    expect(r.json.error).toMatch(/invalid or has expired/);
+  });
 });
 
 describe('when email is not configured', () => {
-  it('says so clearly instead of pretending an email was sent', async () => {
-    const saved = process.env.MAIL_TRANSPORT;
-    delete process.env.MAIL_TRANSPORT;
-    delete process.env.SMTP_HOST;
+  it('does not claim a reset email was sent when SMTP is missing', async () => {
+    const keys = ['MAIL_TRANSPORT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM'] as const;
+    const saved = new Map(keys.map((key) => [key, process.env[key]]));
+    const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    for (const key of keys) delete process.env[key];
     try {
       const r = await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
       expect(r.status).toBe(503);
-      expect(r.json.error).toMatch(/not configured/);
+      expect(r.json.error).toMatch(/email is temporarily unavailable/);
+      expect(info).not.toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith(
+        'Password reset request rejected because email configuration is incomplete.',
+        expect.objectContaining({ issues: expect.arrayContaining(['SMTP_HOST', 'MAIL_FROM']) }),
+      );
     } finally {
-      process.env.MAIL_TRANSPORT = saved;
+      info.mockRestore();
+      log.mockRestore();
+      for (const key of keys) {
+        const value = saved.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
     }
   });
 });

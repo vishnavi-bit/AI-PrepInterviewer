@@ -103,4 +103,25 @@ export const migrations: Migration[] = [
       CREATE INDEX password_reset_tokens_user ON password_reset_tokens(user_id, created_at);
     `,
   },
+  {
+    id: '003-session-version',
+    sql: `
+      ALTER TABLE users ADD COLUMN session_version INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
+  {
+    id: '004-coding-round',
+    sql: `
+      ALTER TABLE interview_sessions ADD COLUMN coding_language TEXT;
+      ALTER TABLE interview_sessions ADD COLUMN coding_challenge_json TEXT;
+      ALTER TABLE interview_sessions ADD COLUMN coding_result_json TEXT;
+      CREATE TABLE interview_coding_attempts (
+        id TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES interview_sessions(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        created_at TEXT NOT NULL
+      );
+      CREATE INDEX interview_coding_attempts_user_time ON interview_coding_attempts(user_id, created_at);
+    `,
+  },
 ];

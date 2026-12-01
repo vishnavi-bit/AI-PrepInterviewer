@@ -6,9 +6,12 @@ import { providers } from '../glue/providers';
 import { getDb } from '../db/provider';
 import { migrate } from '../db/migrate';
 import { migrations } from '../db/migrations';
+import { passwordResetTokenTtlMinutes, warnIfMailUnavailable } from '../services/email';
 
 // Starts the app on PORT (default 3000). Pass 0 to get a free port (tests). Migrations run before the server listens.
 export async function start(port: number = Number(process.env.PORT ?? 3000)): Promise<Server> {
+  passwordResetTokenTtlMinutes();
+  warnIfMailUnavailable();
   const app = createApp({ routes, middleware, providers } as any);
   await migrate(getDb(app), migrations);
   return new Promise((resolve, reject) => {
