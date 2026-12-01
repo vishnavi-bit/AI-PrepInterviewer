@@ -40,3 +40,6 @@ apps/web/dist/
 
 # API generated build output
 apps/api/lib/
+
+# Unused Firebase starter folder
+/functions/
