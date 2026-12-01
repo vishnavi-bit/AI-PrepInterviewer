@@ -77,7 +77,7 @@ export default function Landing() {
   return (
     <Box>
       <Container maxW="1200px" px={{ base: 5, md: 8 }} pt={{ base: 12, md: 20 }} pb={{ base: 16, md: 24 }}>
-        <Grid templateColumns={{ base: '1fr', lg: '1.05fr 0.95fr' }} gap={{ base: 10, lg: 6 }} alignItems="center">
+        <Grid templateColumns={{ base: '1fr', lg: '0.9fr 1.1fr', xl: '0.75fr 1.25fr' }} gap={{ base: 10, lg: 6 }} alignItems="center">
           <Stack spacing={7} align={{ base: 'center', lg: 'flex-start' }} textAlign={{ base: 'center', lg: 'left' }}>
             <Text fontFamily="heading" fontSize={{ base: "lg", md: "xl" }} fontWeight="bold" letterSpacing="0.02em"><GradientText>AI PrepInterviewer</GradientText></Text>
             <Eyebrow>Interview practice from your resume</Eyebrow>

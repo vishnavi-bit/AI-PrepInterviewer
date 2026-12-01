@@ -16,7 +16,24 @@ export interface AnalysisState { analysis: ResumeAnalysisData; confirmed: boolea
 export interface RoleRec { title: string; reason: string }
 export interface RolesState { status: 'needs-analysis' | 'needs-confirmation' | 'ready' | 'no-matches'; roles: RoleRec[]; selectedRole: string | null }
 
-export interface InterviewOptions { types: string[]; difficulties: string[]; durations: number[]; mainQuestions: number }
+export type CodingLanguage = 'C' | 'C++' | 'Java' | 'Python' | 'Web Development (HTML, CSS, JavaScript)';
+export interface CodingChallenge {
+  title: string;
+  problemStatement: string;
+  sampleInput: string;
+  expectedOutput: string;
+  constraints: string[];
+}
+export interface CodingCaseResult {
+  caseNumber: number;
+  passed: boolean;
+  status: string;
+  timeSeconds: string | null;
+  memoryKb: number | null;
+  feedback: string | null;
+}
+export interface CodingResult { passed: number; total: number; score: number; cases: CodingCaseResult[] }
+export interface InterviewOptions { types: string[]; difficulties: string[]; durations: number[]; mainQuestions: number; codingLanguages: CodingLanguage[] }
 export interface TranscriptItem { questionId: string; question: string; answer: string; source: 'voice' | 'text'; kind: 'main' | 'followup' }
 export interface SessionView {
   id: string;
@@ -32,12 +49,16 @@ export interface SessionView {
   progress: { answered: number; mainTotal: number };
   currentQuestion: { id: string; text: string; kind: 'main' | 'followup' } | null;
   transcript: TranscriptItem[];
+  codingLanguage?: CodingLanguage | null;
+  codingChallenge?: CodingChallenge | null;
+  codingResult?: CodingResult | null;
+  codingSourceCode?: string | null;
 }
 
-export interface SessionSummary { id: string; role: string; interviewType: string; difficulty: string; durationMinutes: number; status: string; createdAt: string; score: number | null }
+export interface SessionSummary { id: string; role: string; interviewType: string; difficulty: string; durationMinutes: number; status: string; createdAt: string; score: number | null; codingLanguage?: CodingLanguage | null }
 
 export interface Report {
-  session: { id: string; role: string; interviewType: string; difficulty: string; durationMinutes: number; status: string; endedAt: string | null };
+  session: { id: string; role: string; interviewType: string; difficulty: string; durationMinutes: number; status: string; endedAt: string | null; codingLanguage?: CodingLanguage | null };
   overallScore: number;
   categories: { name: string; score: number }[];
   strengths: string[];
@@ -46,6 +67,7 @@ export interface Report {
   questionFeedback: { question: string; feedback: string; score: number }[];
   disclaimer: string;
   createdAt: string;
+  codingResult?: CodingResult | null;
 }
 
 export interface Dashboard {

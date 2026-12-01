@@ -1,6 +1,5 @@
 // Transactional email: welcome, password reset and password-changed messages.
-// Sending uses SMTP, configured by environment variables (see .env.example). Nothing is reported as sent unless the
-// transport accepted it. In tests, MAIL_TRANSPORT=memory captures messages instead of sending them.
+// SMTP is configured through environment variables. The in-memory transport is available only to tests.
 import nodemailer, { type Transporter } from 'nodemailer';
 
 export interface OutgoingMail { to: string; subject: string; text: string; html: string }
@@ -10,33 +9,110 @@ export class MailNotConfiguredError extends Error {}
 let transporter: Transporter | undefined;
 let captured: OutgoingMail[] = [];
 
-export function mailConfigured(): boolean {
-  return process.env.MAIL_TRANSPORT === 'memory' || Boolean(process.env.SMTP_HOST && process.env.SMTP_FROM);
+function usingTestMemoryTransport(): boolean {
+  return process.env.NODE_ENV !== 'production'
+    && Boolean(process.env.JEST_WORKER_ID)
+    && process.env.MAIL_TRANSPORT === 'memory';
 }
 
-function getTransporter(): Transporter | null {
-  if (process.env.MAIL_TRANSPORT === 'memory') return null;
+function smtpCredentialsAreComplete(): boolean {
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS;
+  return Boolean(user) === Boolean(pass);
+}
+
+function smtpPort(): number {
+  const raw = process.env.SMTP_PORT?.trim();
+  const port = raw ? Number(raw) : 587;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new MailNotConfiguredError('SMTP_PORT must be a valid port number.');
+  }
+  return port;
+}
+
+export function mailConfigurationIssues(): string[] {
+  if (usingTestMemoryTransport()) return [];
+
+  const issues: string[] = [];
+  const user = process.env.SMTP_USER?.trim();
+  const pass = process.env.SMTP_PASS;
+  const rawPort = process.env.SMTP_PORT?.trim();
+  const port = rawPort ? Number(rawPort) : 587;
+
+  if (!process.env.SMTP_HOST?.trim()) issues.push('SMTP_HOST');
+  if (!process.env.MAIL_FROM?.trim()) issues.push('MAIL_FROM');
+  if (Boolean(user) !== Boolean(pass) || (process.env.NODE_ENV === 'production' && !user)) {
+    issues.push('SMTP_USER and SMTP_PASS');
+  }
+  if (!Number.isInteger(port) || port < 1 || port > 65535) issues.push('SMTP_PORT');
+  if (!process.env.FRONTEND_URL?.trim()) {
+    issues.push('FRONTEND_URL');
+  } else {
+    try {
+      frontendUrl('/login');
+    } catch {
+      issues.push('FRONTEND_URL');
+    }
+  }
+  return issues;
+}
+
+export function mailConfigured(): boolean {
+  return mailConfigurationIssues().length === 0;
+}
+
+export function passwordResetTokenTtlMinutes(): number {
+  const raw = process.env.PASSWORD_RESET_TOKEN_TTL_MINUTES?.trim();
+  const minutes = raw ? Number(raw) : 60;
+  if (!Number.isInteger(minutes) || minutes < 1 || minutes > 10080) {
+    throw new Error('PASSWORD_RESET_TOKEN_TTL_MINUTES must be an integer between 1 and 10080.');
+  }
+  return minutes;
+}
+
+export function warnIfMailUnavailable(): void {
+  const issues = mailConfigurationIssues();
+  if (process.env.NODE_ENV === 'production' && issues.length) {
+    console.warn('Email delivery is not configured. Missing or invalid settings:', issues);
+  }
+}
+
+function getTransporter(): Transporter {
   if (!transporter) {
     const host = process.env.SMTP_HOST?.trim();
-    if (!host) throw new MailNotConfiguredError('Email is not configured: set SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS and SMTP_FROM.');
-    const port = Number(process.env.SMTP_PORT ?? 587);
+    const from = process.env.MAIL_FROM?.trim();
+    const user = process.env.SMTP_USER?.trim();
+    const pass = process.env.SMTP_PASS;
+    if (!host || !from) {
+      throw new MailNotConfiguredError('Email is not configured: set SMTP_HOST and MAIL_FROM on the API server.');
+    }
+    if (Boolean(user) !== Boolean(pass)) {
+      throw new MailNotConfiguredError('Email credentials are incomplete: set both SMTP_USER and SMTP_PASS, or leave both empty for an unauthenticated relay.');
+    }
+    const port = smtpPort();
     transporter = nodemailer.createTransport({
       host,
       port,
       secure: port === 465,
-      auth: process.env.SMTP_USER ? { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS ?? '' } : undefined,
+      requireTLS: port !== 465,
+      tls: { minVersion: 'TLSv1.2' },
+      auth: user ? { user, pass } : undefined,
     });
   }
   return transporter;
 }
 
 export async function sendMail(message: OutgoingMail): Promise<void> {
-  const t = getTransporter();
-  if (!t) {
+  if (usingTestMemoryTransport()) {
     captured.push(message);
     return;
   }
-  await t.sendMail({ from: process.env.SMTP_FROM, to: message.to, subject: message.subject, text: message.text, html: message.html });
+  if (!mailConfigured()) {
+    const issues = mailConfigurationIssues();
+    throw new MailNotConfiguredError(`Email configuration is incomplete. Missing or invalid settings: ${issues.join(', ') || 'SMTP configuration'}.`);
+  }
+  const t = getTransporter();
+  await t.sendMail({ from: process.env.MAIL_FROM, to: message.to, subject: message.subject, text: message.text, html: message.html });
 }
 
 // Test helpers.
@@ -45,6 +121,33 @@ export function sentMail(): OutgoingMail[] {
 }
 export function resetSentMail(): void {
   captured = [];
+}
+
+function frontendUrl(path: string): string {
+  const configuredBase = process.env.FRONTEND_URL?.trim();
+  if (!configuredBase) throw new MailNotConfiguredError('Email links are not configured: set FRONTEND_URL to the web app URL.');
+  let url: URL;
+  try {
+    url = new URL(configuredBase);
+  } catch {
+    throw new MailNotConfiguredError('FRONTEND_URL must be a valid public web app URL.');
+  }
+  const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+  if ((process.env.NODE_ENV === 'production' && url.protocol !== 'https:') || (!localHost && url.protocol !== 'https:')) {
+    throw new MailNotConfiguredError('FRONTEND_URL must use HTTPS outside local development.');
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new MailNotConfiguredError('FRONTEND_URL must not contain credentials, a query, or a fragment.');
+  }
+  const basePath = url.pathname.replace(/\/$/, '');
+  url.pathname = `${basePath}${path}`;
+  return url.toString();
+}
+
+export function resetPasswordLink(token: string): string {
+  const url = new URL(frontendUrl('/reset-password'));
+  url.searchParams.set('token', token);
+  return url.toString();
 }
 
 const APP_NAME = 'AI PrepInterviewer';
@@ -64,12 +167,13 @@ function layout(title: string, body: string): string {
 }
 
 export function welcomeMessage(to: string, name: string): OutgoingMail {
-  const text = `Hi ${name},\n\nThank you for registering with ${APP_NAME}. Your account is ready. Upload your resume to start your first practice interview.\n\n- The ${APP_NAME} team`;
+  const loginUrl = frontendUrl('/login');
+  const text = `Hi ${name},\n\nThank you for registering! Welcome to ${APP_NAME}. Your account has been created successfully.\n\nLog in: ${loginUrl}\n\n- The ${APP_NAME} team`;
   return {
     to,
-    subject: `Welcome to ${APP_NAME}`,
+    subject: `Welcome to ${APP_NAME}!`,
     text,
-    html: layout(`Welcome, ${escapeHtml(name)}`, `<p style="margin:0 0 14px;">Thank you for registering with ${APP_NAME}. Your account has been created successfully.</p><p style="margin:0;">Upload your resume to get role suggestions and start your first mock interview.</p>`),
+    html: layout(`Welcome to ${APP_NAME}, ${escapeHtml(name)}!`, `<p style="margin:0 0 14px;">Thank you for registering! Welcome to ${APP_NAME}. Your account has been created successfully.</p><p style="margin:0;"><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:13px 24px;border-radius:999px;background:linear-gradient(120deg,#22D3EE,#8B5CF6,#EC4899);color:#FFFFFF;text-decoration:none;font-weight:bold;">Log in to your account</a></p>`),
   };
 }
 

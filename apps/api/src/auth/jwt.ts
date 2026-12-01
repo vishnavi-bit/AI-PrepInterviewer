@@ -11,9 +11,13 @@ export function secretKey(secret = process.env.JWT_SECRET): Uint8Array {
   return new TextEncoder().encode(secret);
 }
 
-export async function signToken(c: { userId: string; tenantId?: string; roles?: string[] }, o: SignOptions = {}): Promise<string> {
+export async function signToken(c: { userId: string; tenantId?: string; roles?: string[]; sessionVersion?: number }, o: SignOptions = {}): Promise<string> {
   if (!c.userId) throw new Error('a token needs a userId');
-  const jwt = new SignJWT({ ...(c.tenantId ? { tenantId: c.tenantId } : {}), ...(c.roles ? { roles: c.roles } : {}) })
+  const jwt = new SignJWT({
+    ...(c.tenantId ? { tenantId: c.tenantId } : {}),
+    ...(c.roles ? { roles: c.roles } : {}),
+    ...(c.sessionVersion !== undefined ? { sessionVersion: c.sessionVersion } : {}),
+  })
     .setProtectedHeader({ alg: 'HS256' }).setSubject(c.userId).setIssuedAt().setExpirationTime(o.expiresIn ?? '1h');
   if (o.issuer) jwt.setIssuer(o.issuer);
   if (o.audience) jwt.setAudience(o.audience);

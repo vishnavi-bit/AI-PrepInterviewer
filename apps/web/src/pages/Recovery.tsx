@@ -1,7 +1,7 @@
 // Password recovery pages: request a reset link, and choose a new password from the link in the email.
 // Messages only say what really happened: a link is reported as sent only after the server accepted the email.
 import React, { useEffect, useState } from 'react';
-import { Link as RouterLink, useSearchParams } from 'react-router-dom';
+import { Link as RouterLink, useNavigate, useSearchParams } from 'react-router-dom';
 import { Box, FormControl, FormErrorMessage, FormLabel, Input, Stack, Text } from '@chakra-ui/react';
 import { api, ApiError } from '../api/client';
 import { AuthShell } from './Auth';
@@ -39,7 +39,7 @@ export function ForgotPasswordPage() {
   };
 
   return (
-    <AuthShell title="Forgot your password?" subtitle="Enter your registered email and we will send you a secure link to choose a new password.">
+    <AuthShell title="Forgot your password?" subtitle="Enter your registered email. If an account exists, we will try to send a secure link to choose a new password.">
       <Box as="form" onSubmit={submit} noValidate aria-busy={busy}>
         <Stack spacing={5}>
           <ErrorAlert message={error} />
@@ -65,6 +65,7 @@ export function ForgotPasswordPage() {
 
 export function ResetPasswordPage() {
   const [params] = useSearchParams();
+  const navigate = useNavigate();
   const token = params.get('token') ?? '';
   const [checking, setChecking] = useState(true);
   const [valid, setValid] = useState(false);
@@ -74,6 +75,12 @@ export function ResetPasswordPage() {
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const inFlight = React.useRef(false);
+
+  useEffect(() => {
+    if (!done) return;
+    const timer = window.setTimeout(() => navigate('/login', { replace: true }), 3000);
+    return () => window.clearTimeout(timer);
+  }, [done, navigate]);
 
   useEffect(() => {
     if (!token) {
@@ -92,6 +99,10 @@ export function ResetPasswordPage() {
     if (inFlight.current) return;
     if (password.length < 8) {
       setError('Use at least 8 characters for your new password.');
+      return;
+    }
+    if (password.length > 200) {
+      setError('Use 200 characters or fewer for your new password.');
       return;
     }
     if (password !== confirm) {
@@ -114,7 +125,7 @@ export function ResetPasswordPage() {
 
   if (!checking && (!token || !valid) && !done) {
     return (
-      <AuthShell title="This link has expired" subtitle="Reset links work once and expire after 30 minutes.">
+      <AuthShell title="This link is invalid or expired" subtitle="Reset links work once and expire after the time shown in your email.">
         <Stack spacing={5} textAlign="center">
           <Text color="var(--pp-muted)">Request a new reset link and open the newest email we send you.</Text>
           <PrimaryButton as={RouterLink} to="/forgot-password" size="lg" w="full">Request a new link</PrimaryButton>
@@ -127,8 +138,8 @@ export function ResetPasswordPage() {
     return (
       <AuthShell title="Password updated" subtitle="You can now log in with your new password.">
         <Stack spacing={5}>
-          <Text role="status" color="var(--pp-text)" textAlign="center">{done}</Text>
-          <PrimaryButton as={RouterLink} to="/login" size="lg" w="full">Continue to log in</PrimaryButton>
+          <Text role="status" aria-live="polite" color="var(--pp-text)" textAlign="center">{done}</Text>
+          <PrimaryButton as={RouterLink} to="/login" size="lg" w="full">Go to login</PrimaryButton>
         </Stack>
       </AuthShell>
     );

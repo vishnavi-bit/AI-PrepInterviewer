@@ -4,6 +4,9 @@
   "private": true,
   "scripts": {
     "dev": "vite",
+    "build": "vite build",
+    "deploy": "npm run build && firebase deploy --only hosting --config ../../firebase.json",
+    "deploy:preview": "npm run build && firebase hosting:channel:deploy preview --only hosting --config ../../firebase.json",
     "test": "jest"
   },
   "dependencies": {

@@ -27,15 +27,34 @@ describe('database client contract', () => {
     }
   });
 
-  it('takes the URL from DATABASE_URL, an option wins, and an unsupported URL is refused', async () => {
-    const prev = process.env.DATABASE_URL;
-    process.env.DATABASE_URL = ':memory:';
+  it('prefers Turso environment settings, keeps legacy aliases, lets options win, and rejects unsupported URLs', async () => {
+    const previous = {
+      tursoUrl: process.env.TURSO_DATABASE_URL,
+      databaseUrl: process.env.DATABASE_URL,
+      tursoToken: process.env.TURSO_AUTH_TOKEN,
+    };
+    const legacyPath = path.join(os.tmpdir(), `knm-legacy-${Date.now()}.db`);
+    process.env.TURSO_DATABASE_URL = ':memory:';
+    process.env.DATABASE_URL = `file:${legacyPath}`;
     try {
       const db = createDb();
       await db.execute('SELECT 1');
+      db.close();
+      expect(fs.existsSync(legacyPath)).toBe(false);
+
+      delete process.env.TURSO_DATABASE_URL;
+      process.env.DATABASE_URL = ':memory:';
+      const legacyDb = createDb();
+      await legacyDb.execute('SELECT 1');
+      legacyDb.close();
+
       expect(() => createDb({ url: 'ftp://nope' })).toThrow(/unsupported database URL/);
       expect(() => createDb({ url: '' + 'mysql://x' })).toThrow(/unsupported/);
-    } finally { if (prev === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = prev; }
+    } finally {
+      if (previous.tursoUrl === undefined) delete process.env.TURSO_DATABASE_URL; else process.env.TURSO_DATABASE_URL = previous.tursoUrl;
+      if (previous.databaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = previous.databaseUrl;
+      if (previous.tursoToken === undefined) delete process.env.TURSO_AUTH_TOKEN; else process.env.TURSO_AUTH_TOKEN = previous.tursoToken;
+    }
   });
 
   it('asExecutor gives the execute(sql, args) shape with plain rows and the affected count', async () => {

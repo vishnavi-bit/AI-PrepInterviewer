@@ -26,8 +26,8 @@ const GLASS = {
 // The AI PrepInterviewer logo (transparent background, see public/brand/logo.png).
 export function Brand() {
   return (
-    <Box as={RouterLink} to="/" display="inline-flex" aria-label="AI PrepInterviewer home" _hover={{ textDecoration: 'none', filter: 'drop-shadow(0 0 14px rgba(34,211,238,0.5))' }} transition="filter 400ms cubic-bezier(0.22,1,0.36,1)">
-      <Box as="img" src="/brand/logo.png" alt="AI PrepInterviewer" h={{ base: '36px', md: '44px' }} w="auto" display="block" />
+    <Box as={RouterLink} to="/" display="inline-flex" flexShrink={0} aria-label="AI PrepInterviewer home" _hover={{ textDecoration: 'none', filter: 'drop-shadow(0 0 14px rgba(34,211,238,0.5))' }} transition="filter 400ms cubic-bezier(0.22,1,0.36,1)">
+      <Box as="img" src="/brand/logo.png" alt="AI PrepInterviewer" h={{ base: '30px', sm: '36px', md: '44px' }} w="auto" display="block" />
     </Box>
   );
 }
@@ -121,17 +121,17 @@ export function PublicLayout({ children }: { children?: React.ReactNode }) {
   const { user } = useAuth();
   return (
     <Box minH="100vh">
-      <Flex as="header" align="center" justify="space-between" px={{ base: 4, md: 8 }} py={4} position="sticky" top={0} zIndex={10} borderBottom="1px solid" borderColor="var(--pp-border)" {...GLASS}>
+      <Flex as="header" align="center" justify="space-between" flexWrap={{ base: 'wrap', sm: 'nowrap' }} rowGap={{ base: 2, sm: 0 }} px={{ base: 2, sm: 4, md: 8 }} py={4} position="sticky" top={0} zIndex={10} borderBottom="1px solid" borderColor="var(--pp-border)" {...GLASS}>
         <Brand />
-        <HStack spacing={{ base: 1.5, sm: 3 }}>
+        <HStack spacing={{ base: 0.5, sm: 3 }} flexShrink={0}>
           <ThemeToggle size="sm" />
-          <Button as={RouterLink} to="/" variant="ghost" size="sm" px={{ base: 2, sm: 3 }} color="var(--pp-muted)" fontWeight="medium" _hover={{ color: 'var(--pp-text)', bg: 'var(--pp-fill)' }} aria-label="Home">Home</Button>
+          <Button as={RouterLink} to="/" variant="ghost" size="sm" px={{ base: 1, sm: 3 }} fontSize={{ base: 'xs', sm: 'sm' }} color="var(--pp-muted)" fontWeight="medium" _hover={{ color: 'var(--pp-text)', bg: 'var(--pp-fill)' }} aria-label="Home">Home</Button>
           {user ? (
             <PrimaryButton as={RouterLink} to="/dashboard" size="sm">Go to dashboard</PrimaryButton>
           ) : (
             <>
-              <GhostButton as={RouterLink} to="/login" size="sm">Log in</GhostButton>
-              <PrimaryButton as={RouterLink} to="/register" size="sm">Create account</PrimaryButton>
+              <GhostButton as={RouterLink} to="/login" size="sm" px={{ base: 2, sm: 4 }} fontSize={{ base: 'xs', sm: 'sm' }}>Log in</GhostButton>
+              <PrimaryButton as={RouterLink} to="/register" size="sm" px={{ base: 2, sm: 6 }} fontSize={{ base: 'xs', sm: 'sm' }}>Create account</PrimaryButton>
             </>
           )}
         </HStack>

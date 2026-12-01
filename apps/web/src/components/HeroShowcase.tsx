@@ -7,7 +7,7 @@ import { Box } from '@chakra-ui/react';
 const CSS = `
 @keyframes pp-hero-spin { from { transform: rotateY(0deg) } to { transform: rotateY(360deg) } }
 @keyframes pp-hero-float { 0%, 100% { transform: translateY(0px) } 50% { transform: translateY(-16px) } }
-@keyframes pp-hero-shadow { 0%, 100% { transform: scale(1); opacity: 0.55 } 50% { transform: scale(0.82); opacity: 0.3 } }
+@keyframes pp-hero-shadow { 0%, 100% { transform: scale(1); opacity: 0.34 } 50% { transform: scale(0.82); opacity: 0.18 } }
 .pp-hero-stage { perspective: 1600px; }
 .pp-hero-float { animation: pp-hero-float 7s ease-in-out infinite; transform-style: preserve-3d; }
 .pp-hero-spin { animation: pp-hero-spin 22s linear infinite; transform-style: preserve-3d; will-change: transform; }
@@ -19,30 +19,37 @@ const CSS = `
 }
 `;
 
-const SRC = '/brand/interviewer.gif';
+const SRC = '/brand/interviewer-hero.gif';
 const ALT = 'Female AI interviewer with a headset, speaking at an AI microphone in a holographic interview dashboard, with resume analysis, performance score and career growth panels';
 
 function Face({ back = false }: { back?: boolean }) {
   return (
     <Box
       className={`pp-hero-face${back ? ' pp-hero-back' : ''}`}
+      w="full"
+      aspectRatio="553 / 308"
       p="2px"
-      bgImage="linear-gradient(135deg, #22D3EE, #8B5CF6, #EC4899)"
-      boxShadow="0 30px 80px -20px rgba(139,92,246,0.55), 0 0 40px rgba(34,211,238,0.25)"
+      bgImage="linear-gradient(135deg, rgba(34,211,238,0.55), rgba(139,92,246,0.55), rgba(236,72,153,0.45))"
+      boxShadow="0 24px 56px -24px rgba(2,6,23,0.72), 0 0 22px rgba(139,92,246,0.16)"
       aria-hidden={back}
     >
-      <Box as="img" src={SRC} alt={back ? '' : ALT} w="full" h="full" objectFit="cover" display="block" borderRadius="calc(22px - 2px)" draggable={false} />
+      <Box as="img" src={SRC} alt={back ? '' : ALT} w="full" h="full" objectFit="contain" display="block" borderRadius="calc(22px - 2px)" draggable={false} />
     </Box>
   );
 }
 
 export function HeroShowcase() {
   return (
-    <Box position="relative" w="full" py={6} px={4}>
+    <Box
+      position="relative"
+      w="full"
+      maxW="none"
+      py={6}
+    >
       <style>{CSS}</style>
-      <Box className="pp-hero-stage" position="relative">
+      <Box className="pp-hero-stage" position="relative" w="full">
         <Box className="pp-hero-float">
-          <Box className="pp-hero-spin" position="relative">
+          <Box className="pp-hero-spin" position="relative" w={{ base: '85%', md: '90%' }} mx="auto">
             <Face />
             <Face back />
           </Box>
@@ -57,8 +64,8 @@ export function HeroShowcase() {
           bottom="-18px"
           h="28px"
           borderRadius="full"
-          bgImage="radial-gradient(ellipse at center, rgba(139,92,246,0.7), transparent 70%)"
-          filter="blur(6px)"
+          bgImage="radial-gradient(ellipse at center, rgba(100,116,139,0.36), transparent 70%)"
+          filter="blur(5px)"
           pointerEvents="none"
         />
       </Box>

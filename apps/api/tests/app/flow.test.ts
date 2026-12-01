@@ -47,6 +47,7 @@ beforeAll(async () => {
   process.env.DATABASE_URL = `file:${path.join(tmp, 'test.db')}`;
   process.env.UPLOADS_DIR = path.join(tmp, 'uploads');
   process.env.MAIL_TRANSPORT = 'memory';
+  process.env.FRONTEND_URL = 'https://prep.example.test';
   process.env.JWT_SECRET = process.env.JWT_SECRET && process.env.JWT_SECRET.length >= 32 ? process.env.JWT_SECRET : 'test-secret-that-is-long-enough-123';
   delete process.env.GEMINI_API_KEY;
   const { start } = await import('../../src/http/server');
@@ -222,6 +223,77 @@ describe('resume, analysis, roles and the interview', () => {
     const state = await call('GET', `/api/interview/sessions/${id}`, { cookie });
     expect(state.json.session.status).toBe('time_up');
     expect(state.json.session.currentQuestion).toBeNull();
+  });
+
+  it('runs a Coding Round through Judge0 and includes test scoring in the report', async () => {
+    const previousUrl = process.env.JUDGE0_URL;
+    const previousKey = process.env.JUDGE0_API_KEY;
+    delete process.env.JUDGE0_URL;
+    delete process.env.JUDGE0_API_KEY;
+    const realFetch = global.fetch;
+    let codingSubmissionIndex = 0;
+    const judge = jest.spyOn(global, 'fetch').mockImplementation(async (input, init) => {
+      const url = new URL(String(input));
+      if (url.origin === base) return realFetch(input, init);
+      expect(url.origin).toBe('https://ce.judge0.com');
+      expect(url.pathname).toBe('/submissions');
+      if (url.pathname.endsWith('/submissions') && init?.method === 'POST') {
+        expect(url.searchParams.get('base64_encoded')).toBe('true');
+        expect(url.searchParams.get('wait')).toBe('true');
+        const body = JSON.parse(String(init.body)) as { language_id: number; source_code: string; stdin: string; expected_output: string };
+        expect(body.language_id).toBe(71);
+        expect(Buffer.from(body.source_code, 'base64').toString('utf8')).toBe('print(1)');
+        const index = codingSubmissionIndex++ % 3;
+        return new Response(JSON.stringify({
+          status: index === 1 ? { id: 4, description: 'Wrong Answer' } : { id: 3, description: 'Accepted' },
+          time: '0.001',
+          memory: 100,
+          stdout: index === 1 ? Buffer.from('0\n').toString('base64') : '',
+        }), { status: 201 });
+      }
+      throw new Error(`Unexpected Judge0 request: ${url.pathname}`);
+    });
+    try {
+      const options = await call('GET', '/api/interview/options', { cookie });
+      expect(options.json.types).toContain('Coding Round');
+      expect(options.json.codingLanguages).toEqual(['C', 'C++', 'Java', 'Python', 'Web Development (HTML, CSS, JavaScript)']);
+
+      const start = await call('POST', '/api/interview/sessions', {
+        cookie,
+        body: { interviewType: 'Coding Round', codingLanguage: 'Python', difficulty: 'Easy', durationMinutes: 10 },
+      });
+      expect(start.status).toBe(201);
+      expect(start.json.session.codingLanguage).toBe('Python');
+      expect(start.json.session.codingChallenge.problemStatement).toMatch(/integer n/);
+      expect(start.json.session.codingChallenge).not.toHaveProperty('testCases');
+
+      const sessionId = start.json.session.id;
+      const run = await call('POST', `/api/interview/sessions/${sessionId}/coding-submissions`, { cookie, body: { sourceCode: 'print(1)' } });
+      expect(run.status).toBe(200);
+      expect(run.json.session.codingResult).toMatchObject({ passed: 2, total: 3, score: 67 });
+      expect(codingSubmissionIndex).toBe(3);
+      expect(run.json.session.codingResult.cases[1].feedback).toMatch(/Your output: 0/);
+      expect(run.json.session.codingSourceCode).toBe('print(1)');
+
+      const submitted = await call('POST', `/api/interview/sessions/${sessionId}/coding-submissions`, {
+        cookie,
+        body: { sourceCode: 'print(1)', finalize: true },
+      });
+      expect(codingSubmissionIndex).toBe(6);
+      expect(submitted.json.session.status).toBe('completed');
+      const report = await call('GET', `/api/interview/sessions/${sessionId}/report`, { cookie });
+      expect(report.status).toBe(200);
+      expect(report.json.overallScore).toBe(67);
+      expect(report.json.codingResult.passed).toBe(2);
+      expect(report.json.categories).toEqual([expect.objectContaining({ name: 'Test case correctness', score: 67 })]);
+      expect(report.json.categories).not.toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Code quality' })]));
+    } finally {
+      judge.mockRestore();
+      if (previousUrl === undefined) delete process.env.JUDGE0_URL;
+      else process.env.JUDGE0_URL = previousUrl;
+      if (previousKey === undefined) delete process.env.JUDGE0_API_KEY;
+      else process.env.JUDGE0_API_KEY = previousKey;
+    }
   });
 });
 
