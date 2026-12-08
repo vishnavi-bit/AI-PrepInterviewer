@@ -7,15 +7,17 @@
     "node": "24"
   },
   "scripts": {
-    "dev": "tsx watch --env-file-if-exists=.env src/main.ts",
+    "dev": "tsx watch --env-file-if-exists=local-development.env src/main.ts",
     "build": "tsc",
     "deploy": "npm run build && firebase deploy --only functions --config ../../firebase.json",
     "test": "jest"
   },
   "dependencies": {
     "@libsql/client": "^0.17.0",
+    "@sentry/node": "^11.24.0",
     "@types/express": "^5.0.0",
     "@types/jest": "^29.0.0",
+    "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
     "drizzle-orm": "^0.45.0",
     "express": "^5.1.0",

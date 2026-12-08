@@ -4,12 +4,10 @@
 // candidate answers are untrusted: they are passed as quoted data, never as instructions.
 import { z } from 'zod';
 
-export const INTERVIEW_TYPES = ['Technical', 'HR', 'Behavioral', 'Project-based', 'Coding Round'] as const;
+export const INTERVIEW_TYPES = ['Technical', 'HR', 'Behavioral', 'Project-based'] as const;
 export const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
 export const DURATIONS = [10, 15, 20, 30] as const;
-export const CODING_LANGUAGES = ['C', 'C++', 'Java', 'Python', 'Web Development (HTML, CSS, JavaScript)'] as const;
 export type InterviewType = (typeof INTERVIEW_TYPES)[number];
-export type CodingLanguage = (typeof CODING_LANGUAGES)[number];
 
 export interface ResumeAnalysis {
   skills: string[];
@@ -22,28 +20,6 @@ export interface ResumeAnalysis {
 export interface RoleRecommendation { title: string; reason: string }
 export interface InterviewContext { role: string; interviewType: InterviewType; difficulty: (typeof DIFFICULTIES)[number]; skills: string[] }
 export interface QA { question: string; answer: string }
-export interface CodingTestCase { input: string; expectedOutput: string }
-export interface CodingChallenge {
-  title: string;
-  problemStatement: string;
-  sampleInput: string;
-  expectedOutput: string;
-  constraints: string[];
-  testCases: CodingTestCase[];
-}
-export interface CodingRunResult {
-  passed: number;
-  total: number;
-  score: number;
-  cases: {
-    caseNumber: number;
-    passed: boolean;
-    status: string;
-    timeSeconds: string | null;
-    memoryKb: number | null;
-    feedback: string | null;
-  }[];
-}
 export interface Evaluation {
   overallScore: number;
   categories: { name: string; score: number }[];
@@ -58,10 +34,8 @@ export interface AiService {
   analyzeResume(resumeText: string): Promise<ResumeAnalysis>;
   recommendRoles(analysis: ResumeAnalysis): Promise<RoleRecommendation[]>;
   generateQuestions(ctx: InterviewContext, count: number): Promise<string[]>;
-  generateCodingChallenge(ctx: InterviewContext, language: CodingLanguage): Promise<CodingChallenge>;
   followUp(ctx: InterviewContext, qa: QA): Promise<string | null>;
   evaluate(ctx: InterviewContext, qas: QA[]): Promise<Evaluation>;
-  evaluateCoding(ctx: InterviewContext, language: CodingLanguage, challenge: CodingChallenge, sourceCode: string, result: CodingRunResult): Promise<Evaluation>;
 }
 
 export class AiUnavailableError extends Error {}
@@ -88,24 +62,7 @@ const CATEGORIES: Record<InterviewType, string[]> = {
   HR: ['Communication', 'Answer clarity and relevance', 'Motivation and fit', 'Professional presentation'],
   Behavioral: ['Communication', 'Structure (situation, action, result)', 'Self-awareness', 'Answer clarity and relevance'],
   'Project-based': ['Project depth', 'Technical decisions', 'Answer clarity and relevance', 'Communication'],
-  'Coding Round': ['Code quality', 'Problem-solving', 'Algorithm choice', 'Edge-case handling'],
 };
-
-const codingChallengeSchema = z.object({
-  title: z.string().min(3).max(120),
-  problemStatement: z.string().min(20).max(3000),
-  sampleInput: z.string().max(2000),
-  expectedOutput: z.string().max(2000),
-  constraints: z.array(z.string().min(2).max(200)).min(1).max(8),
-  testCases: z.array(z.object({
-    input: z.string().max(2000),
-    expectedOutput: z.string().max(2000),
-  })).min(3).max(8),
-}).superRefine((challenge, context) => {
-  if (!challenge.testCases.some((test) => test.input === challenge.sampleInput && test.expectedOutput === challenge.expectedOutput)) {
-    context.addIssue({ code: 'custom', message: 'The sample case must be included in the test cases.' });
-  }
-});
 
 function sectionLines(text: string, heading: RegExp): string[] {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -185,96 +142,9 @@ export class MockAiService implements AiService {
         'How would the project scale if usage grew ten times?',
         'What would you do differently if you started the project again?',
       ],
-      'Coding Round': ['Write a program that solves the coding challenge and explain its complexity.'],
     };
     const difficultyPrefix = { Easy: 'To start, ', Medium: '', Hard: 'Go deeper: ' }[ctx.difficulty];
     return bank[ctx.interviewType].slice(0, count).map((q, i) => (i === 0 ? q : `${difficultyPrefix}${q.charAt(0).toLowerCase()}${q.slice(1)}`));
-  }
-
-  async generateCodingChallenge(ctx: InterviewContext, language: CodingLanguage): Promise<CodingChallenge> {
-    if (language === 'Web Development (HTML, CSS, JavaScript)') {
-      if (ctx.difficulty === 'Medium') {
-        return {
-          title: `Reverse words in an HTML list for a ${ctx.role}`,
-          problemStatement: 'Read a line of words separated by spaces. Use JavaScript to print an HTML unordered list with class "words", with one list item per word in reverse order, followed by CSS that removes list markers.',
-          sampleInput: 'the sky is blue',
-          expectedOutput: '<ul class="words"><li>blue</li><li>is</li><li>sky</li><li>the</li></ul>\n<style>.words{list-style:none}</style>',
-          constraints: ['The line contains 1 to 100 words.', 'Each word contains only English letters.'],
-          testCases: [
-            { input: 'the sky is blue', expectedOutput: '<ul class="words"><li>blue</li><li>is</li><li>sky</li><li>the</li></ul>\n<style>.words{list-style:none}</style>' },
-            { input: 'interview prep', expectedOutput: '<ul class="words"><li>prep</li><li>interview</li></ul>\n<style>.words{list-style:none}</style>' },
-            { input: 'single', expectedOutput: '<ul class="words"><li>single</li></ul>\n<style>.words{list-style:none}</style>' },
-          ],
-        };
-      }
-      if (ctx.difficulty === 'Hard') {
-        return {
-          title: `Render an algorithm result for a ${ctx.role} dashboard`,
-          problemStatement: 'Given n integers, find the length of the longest strictly increasing subsequence. Use JavaScript to print the result inside a paragraph with class "result", followed by CSS that makes the result bold.',
-          sampleInput: '8\n10 9 2 5 3 7 101 18',
-          expectedOutput: '<p class="result">4</p>\n<style>.result{font-weight:bold}</style>',
-          constraints: ['1 <= n <= 2000', '-100000 <= each value <= 100000', 'An O(n^2) dynamic-programming solution fits the limits.'],
-          testCases: [
-            { input: '8\n10 9 2 5 3 7 101 18', expectedOutput: '<p class="result">4</p>\n<style>.result{font-weight:bold}</style>' },
-            { input: '5\n1 2 3 4 5', expectedOutput: '<p class="result">5</p>\n<style>.result{font-weight:bold}</style>' },
-            { input: '6\n5 4 3 2 1 0', expectedOutput: '<p class="result">1</p>\n<style>.result{font-weight:bold}</style>' },
-          ],
-        };
-      }
-      return {
-        title: `Accessible greeting component for a ${ctx.role}`,
-        problemStatement: `As a ${ctx.role}, read one name from standard input. Use JavaScript to print an HTML paragraph with class "greeting" containing "Hello, <name>!" followed by a style element that makes the greeting bold. Escape HTML special characters in the name before inserting it.`,
-        sampleInput: 'Ada',
-        expectedOutput: '<p class="greeting">Hello, Ada!</p>\n<style>.greeting{font-weight:bold}</style>',
-        constraints: ['Input contains one name of 1 to 40 ASCII letters.', 'Print the HTML and CSS exactly as shown in the sample format.'],
-        testCases: [
-          { input: 'Ada', expectedOutput: '<p class="greeting">Hello, Ada!</p>\n<style>.greeting{font-weight:bold}</style>' },
-          { input: 'Lin', expectedOutput: '<p class="greeting">Hello, Lin!</p>\n<style>.greeting{font-weight:bold}</style>' },
-          { input: 'Grace', expectedOutput: '<p class="greeting">Hello, Grace!</p>\n<style>.greeting{font-weight:bold}</style>' },
-        ],
-      };
-    }
-
-    if (ctx.difficulty === 'Easy') {
-      return {
-        title: `Count even values for a ${ctx.role} utility`,
-        problemStatement: 'Read an integer n followed by n integers. Count how many of the values are even, then print that count.',
-        sampleInput: '5\n1 2 3 4 5',
-        expectedOutput: '2',
-        constraints: ['1 <= n <= 1000', '-100000 <= each value <= 100000'],
-        testCases: [
-          { input: '5\n1 2 3 4 5', expectedOutput: '2' },
-          { input: '4\n2 4 6 8', expectedOutput: '4' },
-          { input: '3\n1 3 5', expectedOutput: '0' },
-        ],
-      };
-    }
-    if (ctx.difficulty === 'Medium') {
-      return {
-        title: `Reverse word order for a ${ctx.role} text tool`,
-        problemStatement: 'Read a line of text containing one or more words separated by spaces. Print the words in reverse order, separated by one space. Preserve the spelling of each word.',
-        sampleInput: 'the sky is blue',
-        expectedOutput: 'blue is sky the',
-        constraints: ['The line contains 1 to 100 words.', 'Each word contains only English letters.', 'There are no leading or trailing spaces.'],
-        testCases: [
-          { input: 'the sky is blue', expectedOutput: 'blue is sky the' },
-          { input: 'interview prep', expectedOutput: 'prep interview' },
-          { input: 'single', expectedOutput: 'single' },
-        ],
-      };
-    }
-    return {
-      title: `Longest increasing subsequence for a ${ctx.role} data pipeline`,
-      problemStatement: 'Given n integers, find the length of the longest strictly increasing subsequence and print the length. The chosen values do not need to be adjacent.',
-      sampleInput: '8\n10 9 2 5 3 7 101 18',
-      expectedOutput: '4',
-      constraints: ['1 <= n <= 2000', '-100000 <= each value <= 100000', 'An O(n^2) dynamic-programming solution fits the limits.'],
-      testCases: [
-        { input: '8\n10 9 2 5 3 7 101 18', expectedOutput: '4' },
-        { input: '5\n1 2 3 4 5', expectedOutput: '5' },
-        { input: '6\n5 4 3 2 1 0', expectedOutput: '1' },
-      ],
-    };
   }
 
   async followUp(_ctx: InterviewContext, qa: QA): Promise<string | null> {
@@ -307,21 +177,6 @@ export class MockAiService implements AiService {
     return { overallScore, categories, strengths, weaknesses, suggestions, questionFeedback };
   }
 
-  async evaluateCoding(_ctx: InterviewContext, _language: CodingLanguage, challenge: CodingChallenge, _sourceCode: string, result: CodingRunResult): Promise<Evaluation> {
-    const failures = result.cases.filter((test) => !test.passed);
-    return {
-      overallScore: result.score,
-      categories: [{ name: 'Test case correctness', score: result.score }],
-      strengths: result.passed > 0 ? [`Passed ${result.passed} of ${result.total} test cases.`] : [],
-      weaknesses: failures.map((test) => `Test case ${test.caseNumber}: ${test.feedback ?? test.status}.`),
-      suggestions: failures.length ? ['Review the reported execution feedback and correct the failing cases.'] : [],
-      questionFeedback: [{
-        question: challenge.title,
-        feedback: `${result.passed} of ${result.total} test cases passed.${failures.length ? ` ${failures.map((test) => `Test ${test.caseNumber}: ${test.feedback ?? test.status}.`).join(' ')}` : ''}`,
-        score: result.score,
-      }],
-    };
-  }
 }
 
 function escapeRe(s: string): string {
@@ -412,35 +267,12 @@ export class GeminiAiService implements AiService {
     const data = await this.json(`Write ${count} ${ctx.difficulty} ${ctx.interviewType} interview questions for a ${ctx.role} candidate. Use the candidate skills. Return {questions: [string]}.`, JSON.stringify({ skills: ctx.skills }), questionsSchema);
     return data.questions.slice(0, count);
   }
-  async generateCodingChallenge(ctx: InterviewContext, language: CodingLanguage): Promise<CodingChallenge> {
-    const languageInstructions = language === 'Web Development (HTML, CSS, JavaScript)'
-      ? 'Use Node.js JavaScript to read stdin and print the required HTML/CSS output to stdout. The code runner executes JavaScript and compares the generated output; do not require a browser or external libraries.'
-      : `Use a standard stdin/stdout programming problem suitable for ${language}.`;
-    const levelInstructions: Record<(typeof DIFFICULTIES)[number], string> = {
-      Easy: 'Test basic syntax, variables, conditions, loops, and input/output.',
-      Medium: 'Test arrays, strings, functions, and practical problem solving.',
-      Hard: 'Test advanced logic, data structures, and algorithms.',
-    };
-    const data = await this.json(
-      `Create one original, role-relevant ${ctx.difficulty} coding challenge for a ${ctx.role} candidate using ${language}. ${levelInstructions[ctx.difficulty]} ${languageInstructions} Return JSON with title, problemStatement, sampleInput, expectedOutput, constraints (1 to 8 strings), and testCases (3 to 8 {input, expectedOutput} objects). Include the sample input/output as one of the testCases. Ensure the problem is deterministic, all cases match the statement, and each input/output fits within 2000 characters.`,
-      JSON.stringify({ role: ctx.role, skills: ctx.skills, language, difficulty: ctx.difficulty }),
-      codingChallengeSchema,
-    );
-    return data;
-  }
   async followUp(ctx: InterviewContext, qa: QA): Promise<string | null> {
     const data = await this.json(`Decide whether one short follow-up question is needed for a ${ctx.interviewType} interview. Return {followUp: string or null}.`, JSON.stringify(qa), followUpSchema);
     return data.followUp;
   }
   async evaluate(ctx: InterviewContext, qas: QA[]): Promise<Evaluation> {
     return this.json(`Evaluate these ${ctx.interviewType} interview answers for a ${ctx.role} candidate. Score 0 to 100. Use evaluation categories that suit ${ctx.interviewType} interviews. Return {overallScore, categories: [{name, score}], strengths, weaknesses, suggestions, questionFeedback: [{question, feedback, score}]}.`, JSON.stringify(qas), evalSchema);
-  }
-  async evaluateCoding(ctx: InterviewContext, language: CodingLanguage, challenge: CodingChallenge, sourceCode: string, result: CodingRunResult): Promise<Evaluation> {
-    return this.json(
-      `Review this ${language} submission for a ${ctx.role} candidate. The authoritative execution score is ${result.score}/100 (${result.passed}/${result.total} test cases passed); do not change or guess that score. Assess code quality, algorithm choice, readability, and likely complexity based on the code and problem. Return a practice evaluation with overallScore, categories, strengths, weaknesses, suggestions, and questionFeedback. Do not claim tests passed unless the supplied result says so.`,
-      JSON.stringify({ challenge: challenge.problemStatement, sourceCode, execution: result }),
-      evalSchema,
-    );
   }
 }
 

@@ -30,9 +30,17 @@ function mockApi(respond: Responder) {
 
 const USER = { id: 'u1', name: 'Asha Rao', email: 'asha@example.com', createdAt: '2026-11-01T00:00:00.000Z' };
 
-function renderAt(path: string) {
-  const Router = ({ children }: { children?: React.ReactNode }) => <MemoryRouter initialEntries={[path]}>{children}</MemoryRouter>;
-  return render(<App Router={Router} />);
+function renderAt(path: string, strictMode = false) {
+  const Router = ({ children }: { children?: React.ReactNode }) => (
+    <MemoryRouter
+      initialEntries={[path]}
+      future={{ v7_startTransition: true, v7_relativeSplatPath: true }}
+    >
+      {children}
+    </MemoryRouter>
+  );
+  const app = <App Router={Router} />;
+  return render(strictMode ? <React.StrictMode>{app}</React.StrictMode> : app);
 }
 
 beforeEach(() => {
@@ -43,6 +51,15 @@ afterEach(() => {
 });
 
 describe('public pages', () => {
+  it('deduplicates the session check under StrictMode', async () => {
+    const fetchMock = mockApi(() => ({ status: 401, body: { error: 'Please sign in to continue.' } }));
+    renderAt('/login', true);
+    await screen.findByRole('heading', { name: 'Welcome back' });
+
+    const sessionRequests = fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/auth/me') && (init?.method ?? 'GET') === 'GET');
+    expect(sessionRequests).toHaveLength(1);
+  });
+
   it('shows the landing page with its call to action', async () => {
     mockApi(() => ({ status: 401, body: { error: 'Please sign in to continue.' } }));
     renderAt('/');
@@ -54,6 +71,8 @@ describe('public pages', () => {
     const fetchMock = mockApi(() => ({ status: 401, body: { error: 'Please sign in to continue.' } }));
     renderAt('/login');
     expect(await screen.findByRole('heading', { name: 'Welcome back' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Forgot Password?' })).toHaveAttribute('href', '/forgot-password');
+    expect(screen.getByRole('link', { name: 'Create an account' })).toHaveAttribute('href', '/register');
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
     expect(await screen.findByText('Enter your email and password.')).toBeTruthy();
     expect(fetchMock.mock.calls.some(([u, i]) => String(u).includes('/auth/login') && i?.method === 'POST')).toBe(false);
@@ -70,6 +89,24 @@ describe('public pages', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
     expect(await screen.findByText('Thank you for logging in! Welcome back.')).toBeTruthy();
+  });
+
+  it('sends only one login request when the form is submitted twice quickly', async () => {
+    const fetchMock = mockApi((path, method) => {
+      if (path === '/auth/login' && method === 'POST') return { status: 200, body: USER };
+      return { status: 401, body: { error: 'Please sign in to continue.' } };
+    });
+    renderAt('/login');
+    await screen.findByRole('heading', { name: 'Welcome back' });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
+    const form = screen.getByRole('button', { name: 'Log in' }).closest('form');
+    fireEvent.submit(form!);
+    fireEvent.submit(form!);
+    await screen.findByText('Thank you for logging in! Welcome back.');
+
+    const loginRequests = fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/auth/login') && init?.method === 'POST');
+    expect(loginRequests).toHaveLength(1);
   });
 
   it('does not show the welcome-back popup when login fails', async () => {
@@ -211,7 +248,7 @@ describe('private pages', () => {
   it('sets up an interview only after a role and confirmed resume exist', async () => {
     mockApi((path) => {
       if (path === '/auth/me') return { status: 200, body: USER };
-      if (path === '/interview/options') return { status: 200, body: { types: ['Technical', 'HR', 'Behavioral', 'Project-based', 'Coding Round'], difficulties: ['Easy', 'Medium', 'Hard'], durations: [10, 15, 20, 30], mainQuestions: 5, codingLanguages: ['C', 'C++', 'Java', 'Python', 'Web Development (HTML, CSS, JavaScript)'] } };
+      if (path === '/interview/options') return { status: 200, body: { types: ['Technical', 'HR', 'Behavioral', 'Project-based'], difficulties: ['Easy', 'Medium', 'Hard'], durations: [10, 15, 20, 30], mainQuestions: 5 } };
       if (path === '/roles') return { status: 200, body: { status: 'ready', selectedRole: 'Python Developer', roles: [{ title: 'Python Developer', reason: 'x' }] } };
       if (path === '/interview/sessions/current') return { status: 200, body: { session: null } };
       return { status: 404, body: { error: 'Not found.' } };
@@ -220,17 +257,17 @@ describe('private pages', () => {
     expect(await screen.findByRole('button', { name: 'Start interview' })).toBeTruthy();
     expect(screen.getByText('Python Developer')).toBeTruthy();
     expect(screen.getByRole('radiogroup', { name: 'Interview type' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: /Coding Round/ }));
-    expect(screen.getByRole('radiogroup', { name: 'Programming language' })).toBeTruthy();
-    expect(screen.getByRole('radio', { name: /Web Development \(HTML, CSS, JavaScript\)/ })).toBeTruthy();
-    fireEvent.click(screen.getByRole('radio', { name: 'C++' }));
-    expect(screen.getAllByText('C++')).toHaveLength(2);
+    for (const type of ['Technical', 'HR', 'Behavioral', 'Project-based']) {
+      expect(screen.getByRole('radio', { name: type })).toBeTruthy();
+    }
+    expect(screen.queryByRole('radio', { name: /Coding Round/ })).toBeNull();
+    expect(screen.queryByRole('radiogroup', { name: 'Programming language' })).toBeNull();
   });
 
   it('asks for the resume first when there is no analysis yet', async () => {
     mockApi((path) => {
       if (path === '/auth/me') return { status: 200, body: USER };
-      if (path === '/interview/options') return { status: 200, body: { types: ['Technical'], difficulties: ['Easy'], durations: [10], mainQuestions: 5, codingLanguages: ['C', 'C++', 'Java', 'Python', 'Web Development (HTML, CSS, JavaScript)'] } };
+      if (path === '/interview/options') return { status: 200, body: { types: ['Technical', 'HR', 'Behavioral', 'Project-based'], difficulties: ['Easy'], durations: [10], mainQuestions: 5 } };
       if (path === '/roles') return { status: 200, body: { status: 'needs-analysis', roles: [], selectedRole: null } };
       if (path === '/interview/sessions/current') return { status: 200, body: { session: null } };
       return { status: 404, body: { error: 'Not found.' } };

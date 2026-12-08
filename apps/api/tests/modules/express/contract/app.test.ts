@@ -1,5 +1,8 @@
 import http from 'http';
+import { captureException } from '../../../../src/monitoring/sentry';
 import { createApp, wrapAsync } from '../../../../src/http/app';
+
+jest.mock('../../../../src/monitoring/sentry', () => ({ captureException: jest.fn() }));
 
 const serve = async (glue: any) => {
   const server = await new Promise<http.Server>((resolve) => { const s = createApp(glue).listen(0, () => resolve(s)); });
@@ -48,6 +51,8 @@ describe('express app contract', () => {
 
   it('turns thrown and rejected handler errors into JSON, never leaking internals on 500', async () => {
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const capture = jest.mocked(captureException);
+    capture.mockClear();
     const routes = [{ id: 'r', mount: (r: any) => {
       r.get('/boom', wrapAsync(async () => { throw new Error('secret db password'); }));
       r.get('/sync', () => { throw new Error('sync secret'); });
@@ -62,6 +67,9 @@ describe('express app contract', () => {
     const bad = await fetch(s.base + '/bad');
     expect(bad.status).toBe(422);
     expect(await bad.json()).toEqual({ error: 'bad input' });
+    expect(capture).toHaveBeenCalledTimes(2);
+    expect(capture).toHaveBeenNthCalledWith(1, expect.any(Error), { endpoint: '/boom', method: 'GET' });
+    expect(capture).toHaveBeenNthCalledWith(2, expect.any(Error), { endpoint: '/sync', method: 'GET' });
     await s.close();
     log.mockRestore();
   });

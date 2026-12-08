@@ -2,7 +2,7 @@
 import crypto from 'crypto';
 import { Router } from 'express';
 import { z } from 'zod';
-import { hashPassword, verifyPassword } from '../lib/passwords';
+import { hashPassword, isArgon2PasswordHash, verifyPassword } from '../lib/passwords';
 import { endSession, requireUser, startSession, userIdOf } from '../lib/session';
 import { badRequest, conflict, notFound, serviceUnavailable, unauthorized } from '../lib/errors';
 import { db, newId, now, one, run, type Row } from '../lib/db';
@@ -128,7 +128,7 @@ async function processPasswordResetRequest(database: ReturnType<typeof db>, emai
 }
 
 export function mountAuth(router: Router): void {
-  // Return success only after the SMTP provider accepts the welcome email.
+  // Send one welcome email only for a newly created account; mail failure must not undo registration.
   router.post('/api/auth/register', wrap(async (req, res) => {
     const input = parseBody(registerSchema, req.body);
     const database = db(req);
@@ -149,7 +149,6 @@ export function mountAuth(router: Router): void {
       await sendMail(welcomeMessage(input.email, input.name));
     } catch (err) {
       console.error('Welcome email delivery failed.', emailErrorDetails(err));
-      throw serviceUnavailable('Your account was created, but we could not send the welcome email. Please try logging in or contact support.');
     }
     res.status(201).json(publicUser(user));
   }));
@@ -159,8 +158,13 @@ export function mountAuth(router: Router): void {
     const database = db(req);
     const user = await one(database, 'SELECT * FROM users WHERE email = ?', [input.email]);
     // The same message for an unknown email and a wrong password, so accounts cannot be probed.
-    const ok = user ? await verifyPassword(input.password, String(user.password_hash)) : false;
+    const storedHash = user ? String(user.password_hash) : '';
+    const ok = user ? await verifyPassword(input.password, storedHash) : false;
     if (!user || !ok) throw unauthorized('Invalid email or password.');
+    if (isArgon2PasswordHash(storedHash)) {
+      const upgradedHash = await hashPassword(input.password);
+      await run(database, 'UPDATE users SET password_hash = ? WHERE id = ? AND password_hash = ?', [upgradedHash, String(user.id), storedHash]);
+    }
     await startSession(res, String(user.id), Number(user.session_version ?? 0));
     res.json(publicUser(user));
   }));

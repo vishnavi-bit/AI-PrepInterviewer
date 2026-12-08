@@ -12,13 +12,16 @@ describe('vite config contract', () => {
     expect(((await import('../../../../vite.config')).default as any).server.port).toBe(4321);
     delete process.env.PORT;
   });
-  it('has no proxy unless API_PROXY_TARGET is set; then it proxies /api to it with the prefix removed', async () => {
+  it('defaults the /api proxy to the local backend and preserves paths', async () => {
     jest.resetModules(); delete process.env.API_PROXY_TARGET;
-    expect(((await import('../../../../vite.config')).default as any).server.proxy).toBeUndefined();
+    const defaultProxy = ((await import('../../../../vite.config')).default as any).server.proxy['/api'];
+    expect(defaultProxy.target).toBe('http://127.0.0.1:3000');
+    expect(defaultProxy.rewrite).toBeUndefined();
+
     jest.resetModules(); process.env.API_PROXY_TARGET = 'http://127.0.0.1:8000';
     const proxy = ((await import('../../../../vite.config')).default as any).server.proxy['/api'];
     expect(proxy.target).toBe('http://127.0.0.1:8000');
-    expect(proxy.rewrite('/api/users/1')).toBe('/users/1');
+    expect(proxy.rewrite).toBeUndefined();
     delete process.env.API_PROXY_TARGET;
   });
 });

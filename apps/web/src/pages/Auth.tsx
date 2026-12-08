@@ -34,6 +34,7 @@ export function LoginPage() {
   const toast = useToast();
   const navigate = useNavigate();
   const location = useLocation();
+  const inFlight = useRef(false);
   const from = (location.state as { from?: string } | null)?.from ?? '/dashboard';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -44,10 +45,12 @@ export function LoginPage() {
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (inFlight.current) return;
     if (!EMAIL.test(email) || !password) {
       setError('Enter your email and password.');
       return;
     }
+    inFlight.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -64,6 +67,7 @@ export function LoginPage() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Log in failed. Please try again.');
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };

@@ -11,6 +11,16 @@ interface AuthState {
 }
 
 const AuthContext = createContext<AuthState | undefined>(undefined);
+let sessionRequest: Promise<User> | undefined;
+
+function getCurrentUser(): Promise<User> {
+  if (!sessionRequest) {
+    sessionRequest = api.get<User>('/auth/me').finally(() => {
+      sessionRequest = undefined;
+    });
+  }
+  return sessionRequest;
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
@@ -18,8 +28,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     let active = true;
-    api
-      .get<User>('/auth/me')
+    getCurrentUser()
       .then((u) => active && setUser(u))
       .catch((err) => {
         if (active && !(err instanceof ApiError && err.status === 401)) setUser(null);
