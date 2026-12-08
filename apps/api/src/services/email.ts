@@ -8,6 +8,7 @@ export class MailNotConfiguredError extends Error {}
 
 let transporter: Transporter | undefined;
 let captured: OutgoingMail[] = [];
+const PRODUCTION_FRONTEND_URL = 'https://ai-interview-now.web.app';
 
 function usingTestMemoryTransport(): boolean {
   return process.env.NODE_ENV !== 'production'
@@ -45,14 +46,10 @@ export function mailConfigurationIssues(): string[] {
     issues.push('SMTP_USER and SMTP_PASS');
   }
   if (!Number.isInteger(port) || port < 1 || port > 65535) issues.push('SMTP_PORT');
-  if (!process.env.FRONTEND_URL?.trim()) {
+  try {
+    frontendUrl('/login');
+  } catch {
     issues.push('FRONTEND_URL');
-  } else {
-    try {
-      frontendUrl('/login');
-    } catch {
-      issues.push('FRONTEND_URL');
-    }
   }
   return issues;
 }
@@ -77,6 +74,16 @@ export function warnIfMailUnavailable(): void {
   }
 }
 
+function isDeployedRuntime(): boolean {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
+}
+
+function firebaseHostingOrigin(): string | undefined {
+  if (!isDeployedRuntime()) return undefined;
+  const projectId = process.env.GCLOUD_PROJECT?.trim();
+  return projectId ? `https://${projectId}.web.app` : PRODUCTION_FRONTEND_URL;
+}
+
 function getTransporter(): Transporter {
   if (!transporter) {
     const host = process.env.SMTP_HOST?.trim();
@@ -97,6 +104,9 @@ function getTransporter(): Transporter {
       requireTLS: port !== 465,
       tls: { minVersion: 'TLSv1.2' },
       auth: user ? { user, pass } : undefined,
+      connectionTimeout: 10_000,
+      greetingTimeout: 10_000,
+      socketTimeout: 15_000,
     });
   }
   return transporter;
@@ -124,7 +134,7 @@ export function resetSentMail(): void {
 }
 
 function frontendUrl(path: string): string {
-  const configuredBase = process.env.FRONTEND_URL?.trim();
+  const configuredBase = process.env.FRONTEND_URL?.trim() || firebaseHostingOrigin();
   if (!configuredBase) throw new MailNotConfiguredError('Email links are not configured: set FRONTEND_URL to the web app URL.');
   let url: URL;
   try {
@@ -133,7 +143,12 @@ function frontendUrl(path: string): string {
     throw new MailNotConfiguredError('FRONTEND_URL must be a valid public web app URL.');
   }
   const localHost = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
-  if ((process.env.NODE_ENV === 'production' && url.protocol !== 'https:') || (!localHost && url.protocol !== 'https:')) {
+  if (localHost && isDeployedRuntime()) {
+    const origin = firebaseHostingOrigin();
+    if (!origin) throw new MailNotConfiguredError('FRONTEND_URL must be the public HTTPS web app URL in production.');
+    url = new URL(origin);
+  }
+  if ((isDeployedRuntime() && url.protocol !== 'https:') || (!localHost && url.protocol !== 'https:')) {
     throw new MailNotConfiguredError('FRONTEND_URL must use HTTPS outside local development.');
   }
   if (url.username || url.password || url.search || url.hash) {
@@ -168,12 +183,12 @@ function layout(title: string, body: string): string {
 
 export function welcomeMessage(to: string, name: string): OutgoingMail {
   const loginUrl = frontendUrl('/login');
-  const text = `Hi ${name},\n\nThank you for registering! Welcome to ${APP_NAME}. Your account has been created successfully.\n\nLog in: ${loginUrl}\n\n- The ${APP_NAME} team`;
+  const text = `Hi ${name},\n\nThank you for registering! Welcome to ${APP_NAME}. Your account has been created successfully.\n\nPractise for your next interview with resume-based questions, realistic mock interviews, and feedback to help you improve your answers.\n\nLog in: ${loginUrl}\n\n- The ${APP_NAME} team`;
   return {
     to,
     subject: `Welcome to ${APP_NAME}!`,
     text,
-    html: layout(`Welcome to ${APP_NAME}, ${escapeHtml(name)}!`, `<p style="margin:0 0 14px;">Thank you for registering! Welcome to ${APP_NAME}. Your account has been created successfully.</p><p style="margin:0;"><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:13px 24px;border-radius:999px;background:linear-gradient(120deg,#22D3EE,#8B5CF6,#EC4899);color:#FFFFFF;text-decoration:none;font-weight:bold;">Log in to your account</a></p>`),
+    html: layout(`Welcome to ${APP_NAME}, ${escapeHtml(name)}!`, `<p style="margin:0 0 14px;">Thank you for registering! Your ${APP_NAME} account has been created successfully.</p><p style="margin:0 0 20px;">Practise for your next interview with resume-based questions, realistic mock interviews, and feedback to help you improve your answers.</p><p style="margin:0;"><a href="${escapeHtml(loginUrl)}" style="display:inline-block;padding:13px 24px;border-radius:999px;background:linear-gradient(120deg,#22D3EE,#8B5CF6,#EC4899);color:#FFFFFF;text-decoration:none;font-weight:bold;">Log in to your account</a></p>`),
   };
 }
 

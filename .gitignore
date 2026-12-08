@@ -6,6 +6,9 @@
 .env
 .env.*
 !.env.example
+apps/api/local-development.env
+firebase-debug.log
+firebase-debug.*.log
 *.pem
 *.key
 .claude/settings.local.json

@@ -1,6 +1,14 @@
 import { start } from '../../../../src/http/server';
 
 describe('server contract', () => {
+  beforeAll(() => {
+    process.env.NODE_ENV = 'test';
+    process.env.DATABASE_URL = 'file::memory:';
+    delete process.env.K_SERVICE;
+    delete process.env.FUNCTIONS_EMULATOR;
+    delete process.env.TURSO_DATABASE_URL;
+  });
+
   it('starts on a free port with the scaffold glue and stops cleanly', async () => {
     const server = await start(0);
     const port = (server.address() as any).port;

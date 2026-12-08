@@ -1,5 +1,6 @@
 // Express application factory: assembles the scaffold's glue (providers, middleware, routes) into one app.
 import express, { Express, NextFunction, Request, RequestHandler, Response, Router } from 'express';
+import { captureException } from '../monitoring/sentry';
 
 export interface RouteEntry { id: string; mount: (router: Router) => void }
 export interface MiddlewareEntry { id: string; handler: RequestHandler }
@@ -36,9 +37,13 @@ export function createApp(glue: Glue): Express {
   for (const r of glue.routes) r.mount(router);
   app.use(router);
   app.use((_req: Request, res: Response) => { res.status(404).json({ error: 'not-found' }); });
-  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+  app.use((err: any, req: Request, res: Response, _next: NextFunction) => {
     const status = Number.isInteger(err?.status) && err.status >= 400 && err.status < 600 ? err.status : 500;
-    if (status === 500) console.error(err);
+    if (status === 500) {
+      console.error(err);
+      const endpoint = typeof req.route?.path === 'string' ? req.route.path : undefined;
+      captureException(err, { endpoint, method: req.method });
+    }
     res.status(status).json({ error: status === 500 ? 'internal-error' : String(err.message ?? 'error') });   // never leak internals on 500
   });
   return app;

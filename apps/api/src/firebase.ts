@@ -1,32 +1,57 @@
 import { onRequest } from 'firebase-functions/v2/https';
 import { defineSecret } from 'firebase-functions/params';
-import { createApp } from './http/app';
-import { routes } from './glue/routes';
-import { middleware } from './glue/middleware';
-import { providers } from './glue/providers';
-import { getDb } from './db/provider';
-import { migrate } from './db/migrate';
-import { migrations } from './db/migrations';
-import { passwordResetTokenTtlMinutes, warnIfMailUnavailable } from './services/email';
+import type { Express } from 'express';
+import { normalizeHostingApiPath } from './http/hostingPath';
+import { captureException, initializeSentry } from './monitoring/sentry';
 
 const smtpUser = defineSecret('SMTP_USER');
 const smtpPass = defineSecret('SMTP_PASS');
+const jwtSecret = defineSecret('JWT_SECRET');
 const tursoAuthToken = defineSecret('TURSO_AUTH_TOKEN');
-const judge0ApiKey = defineSecret('JUDGE0_API_KEY');
+const tursoDatabaseUrl = defineSecret('TURSO_DATABASE_URL');
 const geminiApiKey = defineSecret('GEMINI_API_KEY');
+const sentryDsn = defineSecret('SENTRY_DSN');
 
-const app = createApp({ routes, middleware, providers } as any);
+let initialized: Promise<Express> | undefined;
 
-const initialized = (async () => {
-  passwordResetTokenTtlMinutes();
-  warnIfMailUnavailable();
-  await migrate(getDb(app), migrations);
-})();
+function initializeApp(): Promise<Express> {
+  if (!initialized) {
+    initialized = (async () => {
+      const [http, routeGlue, middlewareGlue, providerGlue, database, migration, migrationList, email] = await Promise.all([
+        import('./http/app'),
+        import('./glue/routes'),
+        import('./glue/middleware'),
+        import('./glue/providers'),
+        import('./db/provider'),
+        import('./db/migrate'),
+        import('./db/migrations'),
+        import('./services/email'),
+      ]);
+      email.passwordResetTokenTtlMinutes();
+      email.warnIfMailUnavailable();
+      const app = http.createApp({
+        routes: routeGlue.routes,
+        middleware: middlewareGlue.middleware,
+        providers: providerGlue.providers,
+      } as any);
+      await migration.migrate(database.getDb(app), migrationList.migrations);
+      return app;
+    })();
+  }
+  return initialized;
+}
 
 export const api = onRequest(
-  { region: 'asia-south1', maxInstances: 10, secrets: [smtpUser, smtpPass, tursoAuthToken, judge0ApiKey, geminiApiKey] },
+  { region: 'asia-south1', maxInstances: 10, secrets: [smtpUser, smtpPass, jwtSecret, tursoAuthToken, tursoDatabaseUrl, geminiApiKey, sentryDsn] },
   async (request, response) => {
-    await initialized;
-    app(request, response);
+    initializeSentry(sentryDsn.value());
+    try {
+      const app = await initializeApp();
+      request.url = normalizeHostingApiPath(request.url);
+      app(request, response);
+    } catch (error) {
+      captureException(error, { endpoint: 'Firebase Function API bootstrap', method: request.method });
+      throw error;
+    }
   },
 );

@@ -3,6 +3,23 @@ import os from 'os';
 import path from 'path';
 import { asExecutor, createDb } from '../../../../src/db/client';
 
+async function withEnvironment(updates: Record<string, string | undefined>, run: () => void | Promise<void>): Promise<void> {
+  const previous = new Map<string, string | undefined>();
+  for (const [key, value] of Object.entries(updates)) {
+    previous.set(key, process.env[key]);
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+  try {
+    await run();
+  } finally {
+    for (const [key, value] of previous) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+}
+
 describe('database client contract', () => {
   it('creates, inserts, reads and counts rows', async () => {
     const db = createDb({ url: ':memory:' });
@@ -27,34 +44,91 @@ describe('database client contract', () => {
     }
   });
 
-  it('prefers Turso environment settings, keeps legacy aliases, lets options win, and rejects unsupported URLs', async () => {
-    const previous = {
-      tursoUrl: process.env.TURSO_DATABASE_URL,
-      databaseUrl: process.env.DATABASE_URL,
-      tursoToken: process.env.TURSO_AUTH_TOKEN,
-    };
+  it('prefers Turso environment settings and permits explicitly selected local SQLite', async () => {
     const legacyPath = path.join(os.tmpdir(), `knm-legacy-${Date.now()}.db`);
-    process.env.TURSO_DATABASE_URL = ':memory:';
-    process.env.DATABASE_URL = `file:${legacyPath}`;
-    try {
+    const tursoPath = path.join(os.tmpdir(), `knm-turso-${Date.now()}.db`);
+    await withEnvironment({
+      TURSO_DATABASE_URL: `file:${tursoPath}`,
+      DATABASE_URL: `file:${legacyPath}`,
+      TURSO_AUTH_TOKEN: undefined,
+      DATABASE_AUTH_TOKEN: undefined,
+      NODE_ENV: 'test',
+      K_SERVICE: undefined,
+      FUNCTIONS_EMULATOR: undefined,
+    }, () => {
+      expect(() => createDb()).toThrow(/TURSO_DATABASE_URL must be a remote/);
+      expect(fs.existsSync(legacyPath)).toBe(false);
+      expect(fs.existsSync(tursoPath)).toBe(false);
+    });
+
+    await withEnvironment({
+      TURSO_DATABASE_URL: undefined,
+      DATABASE_URL: ':memory:',
+      TURSO_AUTH_TOKEN: undefined,
+      DATABASE_AUTH_TOKEN: undefined,
+      NODE_ENV: 'test',
+      K_SERVICE: undefined,
+      FUNCTIONS_EMULATOR: undefined,
+    }, async () => {
       const db = createDb();
       await db.execute('SELECT 1');
       db.close();
-      expect(fs.existsSync(legacyPath)).toBe(false);
+    });
+  });
 
-      delete process.env.TURSO_DATABASE_URL;
-      process.env.DATABASE_URL = ':memory:';
-      const legacyDb = createDb();
-      await legacyDb.execute('SELECT 1');
-      legacyDb.close();
+  it('requires Turso URL and secret token in Firebase/production', async () => {
+    await withEnvironment({
+      NODE_ENV: 'production',
+      K_SERVICE: 'test-service',
+      FUNCTIONS_EMULATOR: undefined,
+      TURSO_DATABASE_URL: undefined,
+      TURSO_AUTH_TOKEN: undefined,
+      DATABASE_URL: 'file:./data/test.db',
+      DATABASE_AUTH_TOKEN: 'legacy-token',
+    }, () => {
+      expect(() => createDb()).toThrow(/TURSO_DATABASE_URL is required/);
+    });
 
+    await withEnvironment({
+      NODE_ENV: 'production',
+      K_SERVICE: 'test-service',
+      FUNCTIONS_EMULATOR: undefined,
+      TURSO_DATABASE_URL: 'libsql://example.turso.io',
+      TURSO_AUTH_TOKEN: undefined,
+      DATABASE_URL: 'file:./data/test.db',
+      DATABASE_AUTH_TOKEN: 'legacy-token',
+    }, () => {
+      expect(() => createDb()).toThrow(/TURSO_AUTH_TOKEN is required/);
+    });
+  });
+
+  it('fails clearly when local development has no explicit database configuration', async () => {
+    await withEnvironment({
+      NODE_ENV: 'test',
+      K_SERVICE: undefined,
+      FUNCTIONS_EMULATOR: undefined,
+      TURSO_DATABASE_URL: undefined,
+      TURSO_AUTH_TOKEN: undefined,
+      DATABASE_URL: undefined,
+      DATABASE_AUTH_TOKEN: undefined,
+    }, () => {
+      expect(() => createDb()).toThrow(/No database is configured/);
+    });
+  });
+
+  it('lets explicit options win in development and rejects unsupported URLs', async () => {
+    await withEnvironment({
+      NODE_ENV: 'test',
+      K_SERVICE: undefined,
+      FUNCTIONS_EMULATOR: undefined,
+      TURSO_DATABASE_URL: undefined,
+      DATABASE_URL: 'file:./data/test.db',
+    }, () => {
+      const db = createDb({ url: ':memory:' });
+      db.close();
       expect(() => createDb({ url: 'ftp://nope' })).toThrow(/unsupported database URL/);
-      expect(() => createDb({ url: '' + 'mysql://x' })).toThrow(/unsupported/);
-    } finally {
-      if (previous.tursoUrl === undefined) delete process.env.TURSO_DATABASE_URL; else process.env.TURSO_DATABASE_URL = previous.tursoUrl;
-      if (previous.databaseUrl === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = previous.databaseUrl;
-      if (previous.tursoToken === undefined) delete process.env.TURSO_AUTH_TOKEN; else process.env.TURSO_AUTH_TOKEN = previous.tursoToken;
-    }
+      expect(() => createDb({ url: 'mysql://x' })).toThrow(/unsupported/);
+    });
   });
 
   it('asExecutor gives the execute(sql, args) shape with plain rows and the affected count', async () => {

@@ -12,7 +12,7 @@ export async function startSession(res: Response, userId: string, sessionVersion
   res.cookie(SESSION_COOKIE, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure: process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE),
     maxAge: SESSION_TTL_SECONDS * 1000,
     path: '/',
   });

@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Box, Grid, HStack, Stack, Text } from '@chakra-ui/react';
 import { api, ApiError } from '../api/client';
-import type { CodingLanguage, InterviewOptions, RolesState, SessionView } from '../api/types';
+import type { InterviewOptions, RolesState, SessionView } from '../api/types';
 import { EmptyState, ErrorAlert, Eyebrow, GhostButton, LoadingBlock, PageHeader, PrimaryButton, Surface } from '../components/ui';
 
 const TYPE_HINT: Record<string, string> = {
@@ -11,7 +11,6 @@ const TYPE_HINT: Record<string, string> = {
   HR: 'Motivation, communication and fit for the team.',
   Behavioral: 'Real situations from your past, told with structure.',
   'Project-based': 'Depth on the projects listed on your resume.',
-  'Coding Round': 'Solve a role-specific programming problem and run it against test cases.',
 };
 
 function Choice<T extends string | number>({ label, value, selected, onSelect, hint }: { label: string; value: T; selected: boolean; onSelect: (v: T) => void; hint?: string }) {
@@ -44,7 +43,6 @@ export default function InterviewSetup() {
   const [options, setOptions] = useState<InterviewOptions | null>(null);
   const [roles, setRoles] = useState<RolesState | null>(null);
   const [type, setType] = useState<string>('Technical');
-  const [codingLanguage, setCodingLanguage] = useState<CodingLanguage>('Python');
   const [difficulty, setDifficulty] = useState<string>('Medium');
   const [minutes, setMinutes] = useState<number>(15);
   const [error, setError] = useState<string | null>(null);
@@ -70,7 +68,6 @@ export default function InterviewSetup() {
         interviewType: type,
         difficulty,
         durationMinutes: minutes,
-        ...(type === 'Coding Round' ? { codingLanguage } : {}),
       });
       navigate(`/interview/room/${res.session.id}`);
     } catch (err) {
@@ -121,25 +118,6 @@ export default function InterviewSetup() {
                   </Grid>
                 </Stack>
               </Surface>
-              {type === 'Coding Round' && (
-                <Surface>
-                  <Stack spacing={4}>
-                    <Eyebrow>Programming language</Eyebrow>
-                    <Grid templateColumns={{ base: '1fr', md: '1fr 1fr' }} gap={3} role="radiogroup" aria-label="Programming language">
-                      {options.codingLanguages.map((language) => (
-                        <Choice
-                          key={language}
-                          label={language}
-                          value={language}
-                          selected={codingLanguage === language}
-                          onSelect={setCodingLanguage}
-                          hint={language.startsWith('Web Development') ? 'JavaScript runs in the sandbox; HTML/CSS are tested as generated output.' : undefined}
-                        />
-                      ))}
-                    </Grid>
-                  </Stack>
-                </Surface>
-              )}
               <Surface>
                 <Stack spacing={4}>
                   <Eyebrow>Difficulty</Eyebrow>
@@ -164,10 +142,9 @@ export default function InterviewSetup() {
                 <Stack spacing={3} fontSize="sm">
                   <HStack justify="space-between"><Text color="var(--pp-muted)">Role</Text><Text color="var(--pp-text)" textAlign="right">{role}</Text></HStack>
                   <HStack justify="space-between"><Text color="var(--pp-muted)">Type</Text><Text color="var(--pp-text)">{type}</Text></HStack>
-                  {type === 'Coding Round' && <HStack justify="space-between"><Text color="var(--pp-muted)">Language</Text><Text color="var(--pp-text)" textAlign="right">{codingLanguage}</Text></HStack>}
                   <HStack justify="space-between"><Text color="var(--pp-muted)">Difficulty</Text><Text color="var(--pp-text)">{difficulty}</Text></HStack>
                   <HStack justify="space-between"><Text color="var(--pp-muted)">Time limit</Text><Text color="var(--pp-text)">{minutes} minutes</Text></HStack>
-                  <HStack justify="space-between"><Text color="var(--pp-muted)">{type === 'Coding Round' ? 'Challenge' : 'Questions'}</Text><Text color="var(--pp-text)">{type === 'Coding Round' ? '1 problem' : `${options.mainQuestions}, plus up to one follow-up each`}</Text></HStack>
+                  <HStack justify="space-between"><Text color="var(--pp-muted)">Questions</Text><Text color="var(--pp-text)">{options.mainQuestions}, plus up to one follow-up each</Text></HStack>
                 </Stack>
                 <Text fontSize="xs" color="var(--pp-faint)">Scores come at the end as practice estimates. They are not shown during the interview.</Text>
                 <PrimaryButton size="lg" w="full" onClick={start} isLoading={busy} loadingText="Starting">Start interview</PrimaryButton>

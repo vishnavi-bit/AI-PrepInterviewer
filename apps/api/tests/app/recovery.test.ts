@@ -41,6 +41,12 @@ function tokenFrom(mail: { text: string }): string {
 
 beforeAll(async () => {
   tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'pp-recovery-'));
+  process.env.NODE_ENV = 'test';
+  delete process.env.K_SERVICE;
+  delete process.env.FUNCTIONS_EMULATOR;
+  delete process.env.TURSO_DATABASE_URL;
+  delete process.env.TURSO_AUTH_TOKEN;
+  delete process.env.DATABASE_AUTH_TOKEN;
   process.env.DATABASE_URL = `file:${path.join(tmp, 'test.db')}`;
   process.env.UPLOADS_DIR = path.join(tmp, 'uploads');
   process.env.JWT_SECRET = 'test-secret-that-is-long-enough-123';
@@ -58,6 +64,58 @@ afterAll(async () => {
 });
 
 describe('registration', () => {
+  it('uses the deployed Firebase Hosting origin instead of a localhost email URL', async () => {
+    const saved = {
+      service: process.env.K_SERVICE,
+      project: process.env.GCLOUD_PROJECT,
+      frontend: process.env.FRONTEND_URL,
+    };
+    process.env.K_SERVICE = 'api';
+    delete process.env.GCLOUD_PROJECT;
+    process.env.FRONTEND_URL = 'http://localhost:5173';
+    try {
+      const { resetMessage, resetPasswordLink, welcomeMessage } = await import('../../src/services/email');
+      const welcome = welcomeMessage('user@example.com', 'Test User');
+      const resetLink = resetPasswordLink('sample-token');
+      const reset = resetMessage('user@example.com', 'Test User', resetLink, 60);
+      expect(welcome.text).toContain('https://ai-interview-now.web.app/login');
+      expect(welcome.html).toContain('href="https://ai-interview-now.web.app/login"');
+      expect(resetPasswordLink('sample-token')).toBe('https://ai-interview-now.web.app/reset-password?token=sample-token');
+      expect(reset.text).toContain('https://ai-interview-now.web.app/reset-password?token=sample-token');
+      expect(reset.html).toContain('href="https://ai-interview-now.web.app/reset-password?token=sample-token"');
+    } finally {
+      if (saved.service === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = saved.service;
+      if (saved.project === undefined) delete process.env.GCLOUD_PROJECT;
+      else process.env.GCLOUD_PROJECT = saved.project;
+      if (saved.frontend === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = saved.frontend;
+    }
+  });
+
+  it('keeps localhost email links in local development', async () => {
+    const saved = {
+      service: process.env.K_SERVICE,
+      project: process.env.GCLOUD_PROJECT,
+      frontend: process.env.FRONTEND_URL,
+    };
+    delete process.env.K_SERVICE;
+    delete process.env.GCLOUD_PROJECT;
+    process.env.FRONTEND_URL = 'http://localhost:5173';
+    try {
+      const { resetPasswordLink, welcomeMessage } = await import('../../src/services/email');
+      expect(welcomeMessage('user@example.com', 'Test User').html).toContain('href="http://localhost:5173/login"');
+      expect(resetPasswordLink('sample-token')).toBe('http://localhost:5173/reset-password?token=sample-token');
+    } finally {
+      if (saved.service === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = saved.service;
+      if (saved.project === undefined) delete process.env.GCLOUD_PROJECT;
+      else process.env.GCLOUD_PROJECT = saved.project;
+      if (saved.frontend === undefined) delete process.env.FRONTEND_URL;
+      else process.env.FRONTEND_URL = saved.frontend;
+    }
+  });
+
   it('creates the account without logging in, and sends the welcome email before success', async () => {
     const { resetSentMail, sentMail } = await import('../../src/services/email');
     resetSentMail();
@@ -69,20 +127,22 @@ describe('registration', () => {
     expect(mail).toBeDefined();
     expect(mail!.subject).toBe('Welcome to AI PrepInterviewer!');
     expect(mail!.text).toContain('Thank you for registering! Welcome to AI PrepInterviewer. Your account has been created successfully.');
+    expect(mail!.text).toContain('resume-based questions, realistic mock interviews');
     expect(mail!.text).toContain('https://prep.example.test/login');
     expect(mail!.html).toContain('href="https://prep.example.test/login"');
     expect(mail!.html).toMatch(/Welcome to AI PrepInterviewer, Welcome Person!/);
+    expect(mail!.html).toContain('resume-based questions, realistic mock interviews');
     expect(mail!.html).toMatch(/Log in to your account/);
   });
 
-  it('reports welcome email delivery failure without claiming registration email was sent', async () => {
+  it('keeps registration successful after welcome email failure and never resends for a duplicate account', async () => {
     const email = await import('../../src/services/email');
     const smtpError = Object.assign(new Error('simulated SMTP outage'), { code: 'EAUTH', command: 'AUTH', responseCode: 535 });
     const send = jest.spyOn(email, 'sendMail').mockRejectedValueOnce(smtpError);
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     const r = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
-    expect(r.status).toBe(503);
-    expect(r.json.error).toMatch(/account was created, but we could not send the welcome email/);
+    expect(r.status).toBe(201);
+    expect(r.json.email).toBe('mail-failure@example.com');
     expect(send).toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith('Welcome email delivery failed.', expect.objectContaining({
       message: 'simulated SMTP outage',
@@ -98,7 +158,7 @@ describe('registration', () => {
     log.mockRestore();
   });
 
-  it('does not report registration success when no email transport is configured', async () => {
+  it('keeps registration successful when no email transport is configured', async () => {
     const keys = ['MAIL_TRANSPORT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM'] as const;
     const saved = new Map(keys.map((key) => [key, process.env[key]]));
     const info = jest.spyOn(console, 'info').mockImplementation(() => undefined);
@@ -106,8 +166,8 @@ describe('registration', () => {
     for (const key of keys) delete process.env[key];
     try {
       const r = await call('POST', '/api/auth/register', { name: 'No Mail Config', email: 'no-mail-config@example.com', password: 'StrongPass123' });
-      expect(r.status).toBe(503);
-      expect(r.json.error).toMatch(/could not send the welcome email/);
+      expect(r.status).toBe(201);
+      expect(r.json.email).toBe('no-mail-config@example.com');
       expect(info).not.toHaveBeenCalled();
       expect(log).toHaveBeenCalled();
     } finally {
