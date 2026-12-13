@@ -59,5 +59,3 @@ https://ai-interview-now.web.app
 
 
 
-## Author
-Siddavatam Vishnavi
