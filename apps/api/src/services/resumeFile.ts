@@ -26,10 +26,12 @@ export const MIME_FOR: Record<ResumeKind, string> = {
 export async function extractText(buffer: Buffer, kind: ResumeKind): Promise<string> {
   let text = '';
   try {
+    // Copy into an isolated Uint8Array (byteOffset = 0, exact byteLength) so pdf.js never reads earlier bytes from Node's shared Buffer pool.
+    const isolatedBytes = new Uint8Array(buffer);
     if (kind === 'pdf') {
-      text = (await pdfParse(buffer)).text;
+      text = (await pdfParse(isolatedBytes)).text;
     } else {
-      text = (await mammoth.extractRawText({ buffer })).value;
+      text = (await mammoth.extractRawText({ buffer: Buffer.from(isolatedBytes.buffer) })).value;
     }
   } catch (err) {
     console.error('resume parse failed:', err instanceof Error ? err.message : err);

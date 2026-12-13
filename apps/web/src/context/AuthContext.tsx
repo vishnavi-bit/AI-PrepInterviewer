@@ -1,6 +1,6 @@
 // Who is signed in. The session itself lives in an HttpOnly cookie; this only remembers the user's public details.
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { api, ApiError } from '../api/client';
+import { api } from '../api/client';
 import type { User } from '../api/types';
 
 interface AuthState {
@@ -30,9 +30,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     getCurrentUser()
       .then((u) => active && setUser(u))
-      .catch((err) => {
-        if (active && !(err instanceof ApiError && err.status === 401)) setUser(null);
-      })
+      .catch(() => active && setUser(null))
       .finally(() => active && setLoading(false));
     return () => {
       active = false;

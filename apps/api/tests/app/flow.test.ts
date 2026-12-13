@@ -1,4 +1,4 @@
-/** @jest-environment node */
+﻿/** @jest-environment node */
 // End-to-end API tests: the real server, a temporary database and upload folder, and real HTTP requests.
 import fs from 'fs';
 import os from 'os';
@@ -78,7 +78,7 @@ describe('accounts and sessions', () => {
 
   it('registers, rejects a duplicate email, logs in and logs out', async () => {
     const cookie = await registerUser('Asha Rao', 'asha@example.com');
-    expect(cookie).toMatch(/^pp_session=/);
+    expect(cookie).toMatch(/^__session=/);
     const dup = await call('POST', '/api/auth/register', { body: { name: 'Asha Rao', email: 'ASHA@example.com', password: 'StrongPass123' } });
     expect(dup.status).toBe(409);
     const bad = await call('POST', '/api/auth/login', { body: { email: 'asha@example.com', password: 'wrong-password' } });
@@ -219,7 +219,7 @@ describe('resume, analysis, roles and the interview', () => {
     expect(history.json.sessions[0].score).toBe(report.json.overallScore);
   });
 
-  it('keeps one user out of another user’s resume, interview and report', async () => {
+  it('keeps one user out of another userΓÇÖs resume, interview and report', async () => {
     const other = await registerUser('Other Person', 'other@example.com');
     expect((await call('GET', '/api/resume', { cookie: other })).status).toBe(404);
     expect((await call('GET', `/api/interview/sessions/${sessionId}`, { cookie: other })).status).toBe(404);

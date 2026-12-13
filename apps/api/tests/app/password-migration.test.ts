@@ -98,7 +98,7 @@ describe('legacy password hash migration', () => {
     const login = await callLogin(email, password);
 
     expect(login.status).toBe(200);
-    expect(login.cookie).toMatch(/^pp_session=/);
+    expect(login.cookie).toMatch(/^__session=/);
     const migratedHash = await readPasswordHash(email);
     expect(migratedHash).not.toBe(legacyHash);
     expect(migratedHash.startsWith('scrypt$')).toBe(true);
@@ -115,7 +115,7 @@ describe('legacy password hash migration', () => {
     const login = await callLogin(email, password);
 
     expect(login.status).toBe(200);
-    expect(login.cookie).toMatch(/^pp_session=/);
+    expect(login.cookie).toMatch(/^__session=/);
     expect(await readPasswordHash(email)).toBe(scryptHash);
   });
 

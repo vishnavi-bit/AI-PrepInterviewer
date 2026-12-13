@@ -124,4 +124,23 @@ export const migrations: Migration[] = [
       CREATE INDEX interview_coding_attempts_user_time ON interview_coding_attempts(user_id, created_at);
     `,
   },
+  {
+    id: '005-resume-analysis-lock',
+    sql: `
+      CREATE TABLE resume_analysis_runs (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        owner_token TEXT NOT NULL,
+        status TEXT NOT NULL,
+        error_code TEXT,
+        error_message TEXT,
+        http_status INTEGER,
+        retry_after_ms INTEGER,
+        quota_exhausted INTEGER NOT NULL DEFAULT 0,
+        started_at TEXT NOT NULL,
+        completed_at TEXT,
+        expires_at TEXT NOT NULL
+      );
+      CREATE INDEX resume_analysis_runs_expiry ON resume_analysis_runs(expires_at);
+    `,
+  },
 ];

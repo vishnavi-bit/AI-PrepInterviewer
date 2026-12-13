@@ -36,9 +36,12 @@ async function send<T>(method: string, path: string, init: { body?: unknown; raw
     data = undefined;
   }
   if (!res.ok) {
-    const message = (data as { error?: string } | undefined)?.error;
-    // 500 is an internal failure: never show its details. Other errors carry messages the server wrote for people.
-    throw new ApiError(res.status, res.status === 500 ? GENERIC_MESSAGE : message ?? GENERIC_MESSAGE);
+    const message = typeof data === 'object' && data !== null && 'error' in data && typeof data.error === 'string'
+      ? data.error
+      : undefined;
+    // Server failures may contain internal details; only client errors should surface API messages.
+    const isServerError = res.status >= 500 && res.status < 600;
+    throw new ApiError(res.status, isServerError ? GENERIC_MESSAGE : message ?? GENERIC_MESSAGE);
   }
   return data as T;
 }

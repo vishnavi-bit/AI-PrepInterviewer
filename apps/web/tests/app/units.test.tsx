@@ -21,8 +21,16 @@ describe('API client', () => {
     await expect(api.post('/auth/register', {})).rejects.toMatchObject({ status: 409, message: 'An account with this email already exists.' });
   });
 
-  it('never shows server internals for a 500', async () => {
-    (globalThis as unknown as { fetch: unknown }).fetch = respondWith(500, { error: 'SQLITE_CONSTRAINT: secret detail' });
+  it('shows the authentication message for a 401', async () => {
+    (globalThis as unknown as { fetch: unknown }).fetch = respondWith(401, { error: 'Invalid email or password.' });
+    await expect(api.post('/auth/login', {})).rejects.toMatchObject({
+      status: 401,
+      message: 'Invalid email or password.',
+    });
+  });
+
+  it.each([500, 502, 503])('never shows server internals for HTTP %i', async (status) => {
+    (globalThis as unknown as { fetch: unknown }).fetch = respondWith(status, { error: 'SQLITE_CONSTRAINT: private detail' });
     const err = (await api.get('/dashboard').catch((e) => e)) as ApiError;
     expect(err).toBeInstanceOf(ApiError);
     expect(err.message).toBe('Something went wrong. Please try again.');

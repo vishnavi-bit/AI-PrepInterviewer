@@ -137,25 +137,32 @@ describe('registration', () => {
 
   it('keeps registration successful after welcome email failure and never resends for a duplicate account', async () => {
     const email = await import('../../src/services/email');
-    const smtpError = Object.assign(new Error('simulated SMTP outage'), { code: 'EAUTH', command: 'AUTH', responseCode: 535 });
+    const savedPass = process.env.SMTP_PASS;
+    process.env.SMTP_PASS = 'test-only-smtp-password';
+    const smtpError = Object.assign(new Error(`simulated SMTP outage: ${process.env.SMTP_PASS}`), { code: 'EAUTH', command: 'AUTH', responseCode: 535 });
     const send = jest.spyOn(email, 'sendMail').mockRejectedValueOnce(smtpError);
     const log = jest.spyOn(console, 'error').mockImplementation(() => undefined);
-    const r = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
-    expect(r.status).toBe(201);
-    expect(r.json.email).toBe('mail-failure@example.com');
-    expect(send).toHaveBeenCalled();
-    expect(log).toHaveBeenCalledWith('Welcome email delivery failed.', expect.objectContaining({
-      message: 'simulated SMTP outage',
-      code: 'EAUTH',
-      command: 'AUTH',
-      responseCode: 535,
-    }));
-    const retry = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
-    expect(retry.status).toBe(409);
-    expect(send).toHaveBeenCalledTimes(1);
-    expect((await call('POST', '/api/auth/login', { email: 'mail-failure@example.com', password: 'StrongPass123' })).status).toBe(200);
-    send.mockRestore();
-    log.mockRestore();
+    try {
+      const r = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
+      expect(r.status).toBe(201);
+      expect(r.json.email).toBe('mail-failure@example.com');
+      expect(send).toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith('[welcome-email] delivery failed', expect.objectContaining({
+        message: 'simulated SMTP outage: [REDACTED]',
+        code: 'EAUTH',
+        command: 'AUTH',
+        responseCode: 535,
+      }));
+      const retry = await call('POST', '/api/auth/register', { name: 'Mail Failure', email: 'mail-failure@example.com', password: 'StrongPass123' });
+      expect(retry.status).toBe(409);
+      expect(send).toHaveBeenCalledTimes(1);
+      expect((await call('POST', '/api/auth/login', { email: 'mail-failure@example.com', password: 'StrongPass123' })).status).toBe(200);
+    } finally {
+      send.mockRestore();
+      log.mockRestore();
+      if (savedPass === undefined) delete process.env.SMTP_PASS;
+      else process.env.SMTP_PASS = savedPass;
+    }
   });
 
   it('keeps registration successful when no email transport is configured', async () => {
@@ -169,10 +176,37 @@ describe('registration', () => {
       expect(r.status).toBe(201);
       expect(r.json.email).toBe('no-mail-config@example.com');
       expect(info).not.toHaveBeenCalled();
-      expect(log).toHaveBeenCalled();
+      expect(log).toHaveBeenCalledWith('[welcome-email] delivery failed', expect.objectContaining({
+        message: expect.stringContaining('SMTP_HOST'),
+      }));
     } finally {
       info.mockRestore();
       log.mockRestore();
+      for (const key of keys) {
+        const value = saved.get(key);
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  it('uses Firebase SMTP parameter values and requires a sender address', async () => {
+    const email = await import('../../src/services/email');
+    const keys = ['NODE_ENV', 'MAIL_TRANSPORT', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASS', 'MAIL_FROM', 'FRONTEND_URL'] as const;
+    const saved = new Map(keys.map((key) => [key, process.env[key]]));
+    process.env.NODE_ENV = 'production';
+    delete process.env.MAIL_TRANSPORT;
+    process.env.SMTP_USER = 'test-user@example.test';
+    process.env.SMTP_PASS = 'test-only-smtp-password';
+    process.env.FRONTEND_URL = 'https://prep.example.test';
+    try {
+      email.configureSmtpSettings({ host: 'smtp.example.test', port: '587', from: '' });
+      expect(email.mailConfigurationIssues()).toContain('MAIL_FROM');
+
+      email.configureSmtpSettings({ host: 'smtp.example.test', port: '587', from: 'sender@example.test' });
+      expect(email.mailConfigurationIssues()).toEqual([]);
+    } finally {
+      email.configureSmtpSettings(undefined);
       for (const key of keys) {
         const value = saved.get(key);
         if (value === undefined) delete process.env[key];
@@ -190,7 +224,7 @@ describe('registration', () => {
   it('lets the new user log in straight after registering', async () => {
     const login = await call('POST', '/api/auth/login', { email: 'welcome@example.com', password: 'StrongPass123' });
     expect(login.status).toBe(200);
-    expect(login.cookie).toMatch(/^pp_session=/);
+    expect(login.cookie).toMatch(/^__session=/);
   });
 });
 
@@ -261,7 +295,7 @@ describe('forgot password and reset', () => {
     const { resetSentMail, sentMail } = await import('../../src/services/email');
     resetSentMail();
     const session = await call('POST', '/api/auth/login', { email: 'reset@example.com', password: 'OldPassword1' });
-    expect(session.cookie).toMatch(/^pp_session=/);
+    expect(session.cookie).toMatch(/^__session=/);
     await call('POST', '/api/auth/forgot-password', { email: 'reset@example.com' });
     const token = tokenFrom((await waitForMail('reset@example.com'))!);
 

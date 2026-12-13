@@ -29,7 +29,14 @@ export function createApp(glue: Glue): Express {
   assertUnique('middleware', glue.middleware);
   assertUnique('route', glue.routes);
   const app = express();
+  app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.path === '/api' || req.path.startsWith('/api/')) {
+      res.setHeader('Cache-Control', 'private, no-store');
+    }
+    next();
+  });
   for (const p of glue.providers) p.register(app);
   app.use(express.json({ limit: '1mb' }));
   for (const m of glue.middleware) app.use(wrapAsync(m.handler));       // outer to inner, as listed

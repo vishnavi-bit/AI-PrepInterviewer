@@ -23,6 +23,7 @@ export default function ResumePage() {
   const [notice, setNotice] = useState<string | null>(null);
   const confirmDelete = useDisclosure();
   const cancelRef = React.useRef<HTMLButtonElement>(null);
+  const analysisInFlight = React.useRef(false);
 
   const load = async () => {
     try {
@@ -73,6 +74,8 @@ export default function ResumePage() {
   };
 
   const analyse = async () => {
+    if (analysisInFlight.current) return;
+    analysisInFlight.current = true;
     setError(null);
     setNotice(null);
     setBusy('analyse');
@@ -84,6 +87,7 @@ export default function ResumePage() {
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'The analysis did not complete. Please try again.');
     } finally {
+      analysisInFlight.current = false;
       setBusy(null);
     }
   };

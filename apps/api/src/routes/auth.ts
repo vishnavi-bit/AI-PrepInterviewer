@@ -84,9 +84,12 @@ function tokenHashMatches(token: string, storedHash: string): boolean {
 function emailErrorDetails(error: unknown): Record<string, string | number> {
   if (!(error instanceof Error)) return { name: 'UnknownError', message: 'Unknown email delivery error.' };
   const smtpError = error as Error & { code?: unknown; command?: unknown; responseCode?: unknown };
+  const message = [process.env.SMTP_USER, process.env.SMTP_PASS]
+    .filter((credential): credential is string => Boolean(credential))
+    .reduce((safeMessage, credential) => safeMessage.split(credential).join('[REDACTED]'), error.message);
   return {
     name: error.name,
-    message: error.message,
+    message,
     ...(typeof smtpError.code === 'string' ? { code: smtpError.code } : {}),
     ...(typeof smtpError.command === 'string' ? { command: smtpError.command } : {}),
     ...(typeof smtpError.responseCode === 'number' ? { responseCode: smtpError.responseCode } : {}),
@@ -148,7 +151,7 @@ export function mountAuth(router: Router): void {
       }
       await sendMail(welcomeMessage(input.email, input.name));
     } catch (err) {
-      console.error('Welcome email delivery failed.', emailErrorDetails(err));
+      console.error('[welcome-email] delivery failed', emailErrorDetails(err));
     }
     res.status(201).json(publicUser(user));
   }));

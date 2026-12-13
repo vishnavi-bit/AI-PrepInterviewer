@@ -14,12 +14,17 @@ const TYPE_HINT: Record<string, string> = {
 };
 
 function Choice<T extends string | number>({ label, value, selected, onSelect, hint }: { label: string; value: T; selected: boolean; onSelect: (v: T) => void; hint?: string }) {
+  const id = React.useId();
+  const labelId = `${id}-label`;
+  const hintId = `${id}-hint`;
   return (
     <Box
       as="button"
       type="button"
       role="radio"
       aria-checked={selected}
+      aria-labelledby={labelId}
+      aria-describedby={hint ? hintId : undefined}
       onClick={() => onSelect(value)}
       textAlign="left"
       p={4}
@@ -32,8 +37,8 @@ function Choice<T extends string | number>({ label, value, selected, onSelect, h
       _active={{ transform: 'scale(0.98)' }}
       w="full"
     >
-      <Text fontWeight="semibold" color="var(--pp-text)">{label}</Text>
-      {hint && <Text fontSize="xs" color="var(--pp-faint)" mt={1}>{hint}</Text>}
+      <Text id={labelId} fontWeight="semibold" color="var(--pp-text)">{label}</Text>
+      {hint && <Text id={hintId} fontSize="xs" color="var(--pp-faint)" mt={1}>{hint}</Text>}
     </Box>
   );
 }

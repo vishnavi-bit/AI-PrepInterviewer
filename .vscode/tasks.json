@@ -38,7 +38,7 @@
       "options": {
         "cwd": "${workspaceFolder}/apps/web",
         "env": {
-          "API_PROXY_TARGET": "http://localhost:3000/api"
+          "API_PROXY_TARGET": "http://localhost:3000"
         }
       },
       "isBackground": true,

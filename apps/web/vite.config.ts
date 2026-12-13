@@ -4,7 +4,8 @@ import { defineConfig, loadEnv } from 'vite';
 import react from '@vitejs/plugin-react';
 
 const configuredApiTarget = process.env.API_PROXY_TARGET ?? loadEnv(process.env.NODE_ENV ?? 'development', process.cwd(), '').API_PROXY_TARGET;
-const apiTarget = configuredApiTarget?.trim() || 'http://127.0.0.1:3000';
+const configuredTarget = configuredApiTarget?.trim() || 'http://127.0.0.1:3000';
+const apiTarget = configuredTarget.replace(/\/api\/?$/, '');
 
 export default defineConfig({
   plugins: [react()],

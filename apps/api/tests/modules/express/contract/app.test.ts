@@ -5,9 +5,10 @@ import { createApp, wrapAsync } from '../../../../src/http/app';
 jest.mock('../../../../src/monitoring/sentry', () => ({ captureException: jest.fn() }));
 
 const serve = async (glue: any) => {
-  const server = await new Promise<http.Server>((resolve) => { const s = createApp(glue).listen(0, () => resolve(s)); });
+  const app = createApp(glue);
+  const server = await new Promise<http.Server>((resolve) => { const s = app.listen(0, () => resolve(s)); });
   const base = `http://127.0.0.1:${(server.address() as any).port}`;
-  return { base, close: () => new Promise((r) => server.close(r)) };
+  return { app, base, close: () => new Promise((r) => server.close(r)) };
 };
 const empty = { routes: [], middleware: [], providers: [] };
 
@@ -43,6 +44,24 @@ describe('express app contract', () => {
     await s.close();
   });
 
+  it('trusts the Hosting proxy and disables caching for API responses', async () => {
+    const s = await serve({
+      ...empty,
+      routes: [{ id: 'api', mount: (r: any) => {
+        r.get('/api/auth/me', (req: any, res: any) => res.json({ secure: req.secure }));
+        r.get('/api/private', (_req: any, res: any) => res.status(401).json({ error: 'unauthorized' }));
+      } }],
+    });
+    expect(s.app.get('trust proxy')).toBe(1);
+    const session = await fetch(s.base + '/api/auth/me', { headers: { 'x-forwarded-proto': 'https' } });
+    expect(session.headers.get('cache-control')).toBe('private, no-store');
+    expect(await session.json()).toEqual({ secure: true });
+    const denied = await fetch(s.base + '/api/private');
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get('cache-control')).toBe('private, no-store');
+    await s.close();
+  });
+
   it('rejects duplicate ids', () => {
     expect(() => createApp({ ...empty, routes: [{ id: 'a', mount: () => {} }, { id: 'a', mount: () => {} }] } as any)).toThrow(/duplicate route id "a"/);
     expect(() => createApp({ ...empty, middleware: [{ id: 'm', handler: () => {} }, { id: 'm', handler: () => {} }] } as any)).toThrow(/duplicate middleware/);
@@ -70,6 +89,8 @@ describe('express app contract', () => {
     expect(capture).toHaveBeenCalledTimes(2);
     expect(capture).toHaveBeenNthCalledWith(1, expect.any(Error), { endpoint: '/boom', method: 'GET' });
     expect(capture).toHaveBeenNthCalledWith(2, expect.any(Error), { endpoint: '/sync', method: 'GET' });
+    expect(log).toHaveBeenNthCalledWith(1, expect.objectContaining({ message: 'secret db password' }));
+    expect(log).toHaveBeenNthCalledWith(2, expect.objectContaining({ message: 'sync secret' }));
     await s.close();
     log.mockRestore();
   });

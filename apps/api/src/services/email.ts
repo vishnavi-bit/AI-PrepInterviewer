@@ -1,14 +1,33 @@
 // Transactional email: welcome, password reset and password-changed messages.
-// SMTP is configured through environment variables. The in-memory transport is available only to tests.
+// SMTP uses Firebase parameters when configured there, or environment variables for local development.
 import nodemailer, { type Transporter } from 'nodemailer';
 
 export interface OutgoingMail { to: string; subject: string; text: string; html: string }
+interface SmtpSettings { host: string; port: string; from: string }
 
 export class MailNotConfiguredError extends Error {}
 
 let transporter: Transporter | undefined;
 let captured: OutgoingMail[] = [];
+let firebaseSmtpSettings: SmtpSettings | undefined;
 const PRODUCTION_FRONTEND_URL = 'https://ai-interview-now.web.app';
+
+export function configureSmtpSettings(settings: SmtpSettings | undefined): void {
+  firebaseSmtpSettings = settings;
+  transporter = undefined;
+}
+
+function smtpHost(): string | undefined {
+  return (firebaseSmtpSettings?.host ?? process.env.SMTP_HOST)?.trim();
+}
+
+function smtpPortSetting(): string | undefined {
+  return (firebaseSmtpSettings?.port ?? process.env.SMTP_PORT)?.trim();
+}
+
+function smtpFrom(): string | undefined {
+  return (firebaseSmtpSettings?.from ?? process.env.MAIL_FROM)?.trim();
+}
 
 function usingTestMemoryTransport(): boolean {
   return process.env.NODE_ENV !== 'production'
@@ -23,7 +42,7 @@ function smtpCredentialsAreComplete(): boolean {
 }
 
 function smtpPort(): number {
-  const raw = process.env.SMTP_PORT?.trim();
+  const raw = smtpPortSetting();
   const port = raw ? Number(raw) : 587;
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
     throw new MailNotConfiguredError('SMTP_PORT must be a valid port number.');
@@ -37,11 +56,11 @@ export function mailConfigurationIssues(): string[] {
   const issues: string[] = [];
   const user = process.env.SMTP_USER?.trim();
   const pass = process.env.SMTP_PASS;
-  const rawPort = process.env.SMTP_PORT?.trim();
+  const rawPort = smtpPortSetting();
   const port = rawPort ? Number(rawPort) : 587;
 
-  if (!process.env.SMTP_HOST?.trim()) issues.push('SMTP_HOST');
-  if (!process.env.MAIL_FROM?.trim()) issues.push('MAIL_FROM');
+  if (!smtpHost()) issues.push('SMTP_HOST');
+  if (!smtpFrom()) issues.push('MAIL_FROM');
   if (Boolean(user) !== Boolean(pass) || (process.env.NODE_ENV === 'production' && !user)) {
     issues.push('SMTP_USER and SMTP_PASS');
   }
@@ -86,8 +105,8 @@ function firebaseHostingOrigin(): string | undefined {
 
 function getTransporter(): Transporter {
   if (!transporter) {
-    const host = process.env.SMTP_HOST?.trim();
-    const from = process.env.MAIL_FROM?.trim();
+    const host = smtpHost();
+    const from = smtpFrom();
     const user = process.env.SMTP_USER?.trim();
     const pass = process.env.SMTP_PASS;
     if (!host || !from) {
@@ -122,7 +141,7 @@ export async function sendMail(message: OutgoingMail): Promise<void> {
     throw new MailNotConfiguredError(`Email configuration is incomplete. Missing or invalid settings: ${issues.join(', ') || 'SMTP configuration'}.`);
   }
   const t = getTransporter();
-  await t.sendMail({ from: process.env.MAIL_FROM, to: message.to, subject: message.subject, text: message.text, html: message.html });
+  await t.sendMail({ from: smtpFrom(), to: message.to, subject: message.subject, text: message.text, html: message.html });
 }
 
 // Test helpers.

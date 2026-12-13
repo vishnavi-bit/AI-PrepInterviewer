@@ -22,6 +22,10 @@ describe('vite config contract', () => {
     const proxy = ((await import('../../../../vite.config')).default as any).server.proxy['/api'];
     expect(proxy.target).toBe('http://127.0.0.1:8000');
     expect(proxy.rewrite).toBeUndefined();
+
+    jest.resetModules(); process.env.API_PROXY_TARGET = 'http://127.0.0.1:8000/api';
+    const apiPathProxy = ((await import('../../../../vite.config')).default as any).server.proxy['/api'];
+    expect(apiPathProxy.target).toBe('http://127.0.0.1:8000');
     delete process.env.API_PROXY_TARGET;
   });
 });

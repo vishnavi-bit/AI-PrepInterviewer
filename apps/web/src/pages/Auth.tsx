@@ -54,7 +54,8 @@ export function LoginPage() {
     setBusy(true);
     setError(null);
     try {
-      const user = await api.post<User>('/auth/login', { email, password });
+      await api.post<void>('/auth/login', { email, password });
+      const user = await api.get<User>('/auth/me');
       setUser(user);
       toast({
         title: 'Thank you for logging in! Welcome back.',

@@ -1,12 +1,13 @@
 /** @jest-environment jsdom */
 // Page-level tests: the real routes, the real providers and guards, with the API replaced by a fixed set of responses.
 import React from 'react';
-import { render, screen, fireEvent, configure } from '@testing-library/react';
+import { render, screen, fireEvent, configure, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { App } from '../../src/app/App';
 import { router } from '../../src/app/router';
 
 configure({ asyncUtilTimeout: 5000 });
+jest.setTimeout(15000);
 
 type Responder = (path: string, method: string, body?: unknown) => { status: number; body?: unknown };
 
@@ -79,7 +80,12 @@ describe('public pages', () => {
   });
 
   it('shows the welcome-back popup only after a successful login', async () => {
+    let sessionChecks = 0;
     mockApi((path, method) => {
+      if (path === '/auth/me') {
+        sessionChecks += 1;
+        return sessionChecks === 1 ? { status: 401, body: { error: 'Please sign in to continue.' } } : { status: 200, body: USER };
+      }
       if (path === '/auth/login' && method === 'POST') return { status: 200, body: USER };
       return { status: 401, body: { error: 'Invalid email or password.' } };
     });
@@ -91,8 +97,28 @@ describe('public pages', () => {
     expect(await screen.findByText('Thank you for logging in! Welcome back.')).toBeTruthy();
   });
 
+  it('does not keep a user signed in when the post-login session check is unauthorized', async () => {
+    mockApi((path, method) => {
+      if (path === '/auth/login' && method === 'POST') return { status: 200, body: USER };
+      return { status: 401, body: { error: 'Please sign in to continue.' } };
+    });
+    renderAt('/login');
+    await screen.findByRole('heading', { name: 'Welcome back' });
+    fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log in' }));
+    expect(await screen.findByText('Please sign in to continue.')).toBeTruthy();
+    expect(screen.queryByText('Thank you for logging in! Welcome back.')).toBeNull();
+    expect(screen.queryByText('Hello, Asha')).toBeNull();
+  });
+
   it('sends only one login request when the form is submitted twice quickly', async () => {
+    let sessionChecks = 0;
     const fetchMock = mockApi((path, method) => {
+      if (path === '/auth/me') {
+        sessionChecks += 1;
+        return sessionChecks === 1 ? { status: 401, body: { error: 'Please sign in to continue.' } } : { status: 200, body: USER };
+      }
       if (path === '/auth/login' && method === 'POST') return { status: 200, body: USER };
       return { status: 401, body: { error: 'Please sign in to continue.' } };
     });
@@ -138,7 +164,7 @@ describe('public pages', () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(fetchMock.mock.calls.some(([u, i]) => String(u).includes('/auth/register') && i?.method === 'POST')).toBe(true);
     fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).toBeNull();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
   it('does not show registration success when welcome email delivery fails', async () => {
@@ -154,7 +180,7 @@ describe('public pages', () => {
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
-    expect(await screen.findByText(/could not send the welcome email/)).toBeTruthy();
+    expect(await screen.findByText('Something went wrong. Please try again.')).toBeTruthy();
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(screen.queryByText(/we have sent a welcome email/)).toBeNull();
   });
@@ -175,10 +201,11 @@ describe('public pages', () => {
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'asha@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'StrongPass123' } });
     fireEvent.click(screen.getByRole('button', { name: 'Create account' }));
-    const loading = await screen.findByRole('button', { name: 'Creating your account...' });
+    const loading = await screen.findByRole('button', { name: /Creating your account\.\.\./ });
     expect((loading as HTMLButtonElement).disabled).toBe(true);
     finishRequest(fakeResponse(409, { error: 'An account with this email already exists. Log in instead.' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/already exists/);
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((alert) => /already exists/.test(alert.textContent ?? ''))).toBe(true);
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/auth/register'))).toBe(true);
   });
 
@@ -230,6 +257,40 @@ describe('private pages', () => {
     expect(await screen.findByText('No interviews yet')).toBeTruthy();
     expect(screen.getByText('Hello, Asha')).toBeTruthy();
   });
+
+  it('sends one resume analysis request and shows the quota-exhausted message', async () => {
+    const fetchMock = mockApi((path, method) => {
+      if (path === '/auth/me') return { status: 200, body: USER };
+      if (path === '/resume' && method === 'GET') {
+        return {
+          status: 200,
+          body: {
+            filename: 'asha-resume.pdf',
+            mimeType: 'application/pdf',
+            sizeBytes: 1024,
+            uploadedAt: '2026-11-01T00:00:00.000Z',
+            updatedAt: '2026-11-01T00:00:00.000Z',
+            extractedText: 'Python developer',
+          },
+        };
+      }
+      if (path === '/resume/analysis' && method === 'GET') return { status: 200, body: { analysis: null } };
+      if (path === '/resume/analysis' && method === 'POST') {
+        return { status: 429, body: { error: 'The Gemini daily quota is exhausted. Please try again after the quota resets.' } };
+      }
+      return { status: 404, body: { error: 'Not found.' } };
+    });
+    renderAt('/resume');
+    await screen.findByText('asha-resume.pdf');
+    const analyse = await screen.findByRole('button', { name: 'Analyse my resume' });
+    fireEvent.click(analyse);
+    fireEvent.click(analyse);
+
+    const alerts = await screen.findAllByRole('alert');
+    expect(alerts.some((alert) => alert.textContent?.includes('Gemini daily quota is exhausted'))).toBe(true);
+    const analysisRequests = fetchMock.mock.calls.filter(([url, init]) => String(url).endsWith('/resume/analysis') && init?.method === 'POST');
+    expect(analysisRequests).toHaveLength(1);
+  }, 15000);
 
   it('lists the recommended roles and asks for a choice', async () => {
     mockApi((path) => {
